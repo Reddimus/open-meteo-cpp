@@ -22,6 +22,12 @@ enum class TimeFormat : std::uint8_t { Iso8601, Unixtime };
 /// Grid cell selection strategy
 enum class CellSelection : std::uint8_t { Land, Sea, Nearest };
 
+/// Length unit for Marine API requests
+enum class LengthUnit : std::uint8_t { Metric, Imperial };
+
+/// Model domain selection for Air Quality API requests
+enum class AirQualityDomain : std::uint8_t { Auto, CamsEurope, CamsGlobal };
+
 // --- Display string conversions ---
 
 /// Convert TemperatureUnit to display string
@@ -85,17 +91,35 @@ enum class CellSelection : std::uint8_t { Land, Sea, Nearest };
 	return "land";
 }
 
+/// Convert LengthUnit to display string
+[[nodiscard]] constexpr std::string_view to_string(LengthUnit unit) noexcept {
+	switch (unit) {
+		case LengthUnit::Metric:
+			return "metric";
+		case LengthUnit::Imperial:
+			return "imperial";
+	}
+	return "metric";
+}
+
+/// Convert AirQualityDomain to display string
+[[nodiscard]] constexpr std::string_view to_string(AirQualityDomain domain) noexcept {
+	switch (domain) {
+		case AirQualityDomain::Auto:
+			return "auto";
+		case AirQualityDomain::CamsEurope:
+			return "cams_europe";
+		case AirQualityDomain::CamsGlobal:
+			return "cams_global";
+	}
+	return "auto";
+}
+
 // --- URL query parameter value conversions ---
 
 /// Convert TemperatureUnit to Open-Meteo query parameter value
 [[nodiscard]] constexpr std::string_view to_query_value(TemperatureUnit unit) noexcept {
-	switch (unit) {
-		case TemperatureUnit::Celsius:
-			return "celsius";
-		case TemperatureUnit::Fahrenheit:
-			return "fahrenheit";
-	}
-	return "celsius";
+	return unit == TemperatureUnit::Fahrenheit ? "fahrenheit" : "celsius";
 }
 
 /// Convert WindSpeedUnit to Open-Meteo query parameter value
@@ -115,37 +139,27 @@ enum class CellSelection : std::uint8_t { Land, Sea, Nearest };
 
 /// Convert PrecipitationUnit to Open-Meteo query parameter value
 [[nodiscard]] constexpr std::string_view to_query_value(PrecipitationUnit unit) noexcept {
-	switch (unit) {
-		case PrecipitationUnit::Mm:
-			return "mm";
-		case PrecipitationUnit::Inch:
-			return "inch";
-	}
-	return "mm";
+	return to_string(unit);
 }
 
 /// Convert TimeFormat to Open-Meteo query parameter value
 [[nodiscard]] constexpr std::string_view to_query_value(TimeFormat fmt) noexcept {
-	switch (fmt) {
-		case TimeFormat::Iso8601:
-			return "iso8601";
-		case TimeFormat::Unixtime:
-			return "unixtime";
-	}
-	return "iso8601";
+	return fmt == TimeFormat::Unixtime ? "unixtime" : "iso8601";
 }
 
 /// Convert CellSelection to Open-Meteo query parameter value
 [[nodiscard]] constexpr std::string_view to_query_value(CellSelection sel) noexcept {
-	switch (sel) {
-		case CellSelection::Land:
-			return "land";
-		case CellSelection::Sea:
-			return "sea";
-		case CellSelection::Nearest:
-			return "nearest";
-	}
-	return "land";
+	return to_string(sel);
+}
+
+/// Convert LengthUnit to Open-Meteo query parameter value
+[[nodiscard]] constexpr std::string_view to_query_value(LengthUnit unit) noexcept {
+	return to_string(unit);
+}
+
+/// Convert AirQualityDomain to Open-Meteo query parameter value
+[[nodiscard]] constexpr std::string_view to_query_value(AirQualityDomain domain) noexcept {
+	return to_string(domain);
 }
 
 } // namespace open_meteo

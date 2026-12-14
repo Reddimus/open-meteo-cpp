@@ -56,7 +56,7 @@ struct Error {
 
 	[[nodiscard]] constexpr bool is_ok() const noexcept { return code == ErrorCode::Ok; }
 
-	[[nodiscard]] static Error ok() noexcept { return {ErrorCode::Ok, "", 0, {}}; }
+	[[nodiscard]] static Error ok() noexcept { return {ErrorCode::Ok, {}, 0, {}}; }
 
 	[[nodiscard]] static Error network(std::string msg) {
 		return {ErrorCode::NetworkError, std::move(msg), 0, {}};

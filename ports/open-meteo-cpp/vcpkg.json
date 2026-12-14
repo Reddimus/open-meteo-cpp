@@ -1,0 +1,19 @@
+{
+  "name": "open-meteo-cpp",
+  "version-semver": "0.5.0",
+  "description": "C++23 SDK for the Open-Meteo weather API",
+  "homepage": "https://github.com/Reddimus/open-meteo-cpp",
+  "license": "MIT",
+  "dependencies": [
+    "curl",
+    "openssl",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ]
+}

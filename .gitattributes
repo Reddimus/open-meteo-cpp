@@ -1,0 +1,2 @@
+tests/fuzz/corpus/** -text
+docs/assets/*.gif binary

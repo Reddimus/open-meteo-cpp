@@ -19,7 +19,7 @@ namespace open_meteo {
 /// Uses contiguous vector storage for headers instead of unordered_map
 /// for better cache locality (typically <10 headers in a response).
 struct HttpResponse {
-	std::int16_t status_code; // HTTP status codes fit in int16 (100-599)
+	std::int16_t status_code{0}; ///< HTTP status codes fit in int16 (100-599)
 	std::string body;
 	std::vector<std::pair<std::string, std::string>> headers;
 };
@@ -27,8 +27,9 @@ struct HttpResponse {
 /// HTTP client configuration
 struct HttpClientConfig {
 	std::string base_url{"https://api.open-meteo.com"};
-	std::string user_agent{"open-meteo-cpp/0.4.0"};
-	std::string api_key; // Optional: for Open-Meteo commercial API
+	std::string user_agent{"open-meteo-cpp/0.5.0"};
+	/// Optional key for Open-Meteo commercial API
+	std::string api_key{}; // NOLINT(readability-redundant-member-init)
 	std::chrono::seconds timeout{30};
 	bool verify_ssl{true};
 	/// Maximum decompressed body size; 0 disables the limit.

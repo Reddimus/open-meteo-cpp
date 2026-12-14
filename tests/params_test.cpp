@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "open_meteo/models/params.hpp"
+#include "open_meteo/types.hpp"
 
 #include <gtest/gtest.h>
+#include <string>
+#include <vector>
 
 namespace open_meteo {
 namespace {
@@ -52,9 +55,6 @@ TEST(PreviousRunsParamsTest, KeepsMultiModelRequestsAsModelsList) {
 	EXPECT_EQ(query.find("model_name="), std::string::npos);
 }
 
-// Regression guard for the contract open-meteo-data's native per-member
-// ensemble backend depends on: EnsembleParams must serialize a multi-model
-// list, a >=16-day horizon, and per-member daily tmax/tmin.
 TEST(EnsembleParamsTest, SerializesMultiModelDailyHorizon) {
 	EnsembleParams params;
 	params.latitude = 40.7128;
@@ -70,6 +70,87 @@ TEST(EnsembleParamsTest, SerializesMultiModelDailyHorizon) {
 			  std::string::npos);
 	EXPECT_NE(query.find("forecast_days=16"), std::string::npos);
 	EXPECT_NE(query.find("daily=temperature_2m_max,temperature_2m_min"), std::string::npos);
+}
+
+TEST(ForecastParamsTest, SerializesMultiCoordinateMinutelySolarAndUnixtime) {
+	ForecastParams params;
+	params.latitudes = {40.7128, 52.52};
+	params.longitudes = {-74.006, 13.41};
+	params.minutely_15 = std::vector<std::string>{"temperature_2m", "global_tilted_irradiance"};
+	params.forecast_minutely_15 = 12;
+	params.timeformat = std::string(to_query_value(TimeFormat::Unixtime));
+	params.cell_selection = std::string(to_query_value(CellSelection::Nearest));
+	params.tilt = 35.0;
+	params.azimuth = 0.0;
+
+	EXPECT_TRUE(params.is_multi_location());
+	const std::string query = params.build_query_string();
+	EXPECT_NE(query.find("latitude=40.7128,52.52"), std::string::npos);
+	EXPECT_NE(query.find("longitude=-74.006,13.41"), std::string::npos);
+	EXPECT_NE(query.find("minutely_15=temperature_2m,global_tilted_irradiance"), std::string::npos);
+	EXPECT_NE(query.find("forecast_minutely_15=12"), std::string::npos);
+	EXPECT_NE(query.find("timeformat=unixtime"), std::string::npos);
+	EXPECT_NE(query.find("cell_selection=nearest"), std::string::npos);
+	EXPECT_NE(query.find("tilt=35"), std::string::npos);
+	EXPECT_NE(query.find("azimuth=0"), std::string::npos);
+}
+
+TEST(EndpointParamsTest, SerializesMarineAirQualityGeocodingAndSatelliteParams) {
+	MarineParams marine;
+	marine.latitude = 40.71;
+	marine.longitude = -74.0;
+	marine.hourly = std::vector<std::string>{"wave_height", "ocean_current_velocity"};
+	marine.models = std::vector<std::string>{"ecmwf_wam025", "ncep_gfswave025"};
+	marine.length_unit = std::string(to_query_value(LengthUnit::Imperial));
+	const std::string marine_q = marine.build_query_string();
+	EXPECT_NE(marine_q.find("models=ecmwf_wam025,ncep_gfswave025"), std::string::npos);
+	EXPECT_NE(marine_q.find("length_unit=imperial"), std::string::npos);
+
+	AirQualityParams aq;
+	aq.latitude = 52.52;
+	aq.longitude = 13.41;
+	aq.hourly = std::vector<std::string>{"pm2_5", "grass_pollen", "european_aqi"};
+	aq.domains = std::string(to_query_value(AirQualityDomain::CamsEurope));
+	const std::string aq_q = aq.build_query_string();
+	EXPECT_NE(aq_q.find("domains=cams_europe"), std::string::npos);
+	EXPECT_NE(aq_q.find("grass_pollen"), std::string::npos);
+
+	GeocodingParams geo;
+	geo.name = "Berlin";
+	geo.count = 5;
+	geo.language = "en";
+	geo.country_code = "DE";
+	const std::string geo_q = geo.build_query_string();
+	EXPECT_NE(geo_q.find("name=Berlin"), std::string::npos);
+	EXPECT_NE(geo_q.find("language=en"), std::string::npos);
+	EXPECT_NE(geo_q.find("countryCode=DE"), std::string::npos);
+
+	SatelliteRadiationParams sat;
+	sat.latitude = 52.52;
+	sat.longitude = 13.41;
+	sat.start_date = "2025-06-01";
+	sat.end_date = "2025-06-02";
+	sat.models = std::vector<std::string>{"eumetsat_sarah3"};
+	sat.tilt = 30.0;
+	sat.azimuth = 10.0;
+	const std::string sat_q = sat.build_query_string();
+	EXPECT_NE(sat_q.find("models=eumetsat_sarah3"), std::string::npos);
+	EXPECT_NE(sat_q.find("tilt=30"), std::string::npos);
+	EXPECT_NE(sat_q.find("azimuth=10"), std::string::npos);
+}
+
+TEST(EndpointParamsTest, TypedEnumAppendOverloadsSerializeWireValues) {
+	std::string query;
+	append_param(query, "temperature_unit", TemperatureUnit::Fahrenheit);
+	append_param(query, "wind_speed_unit", WindSpeedUnit::Knots);
+	append_param(query, "precipitation_unit", PrecipitationUnit::Inch);
+	append_param(query, "timeformat", TimeFormat::Unixtime);
+	append_param(query, "cell_selection", CellSelection::Sea);
+	append_param(query, "length_unit", LengthUnit::Metric);
+	append_param(query, "domains", AirQualityDomain::CamsGlobal);
+	EXPECT_EQ(query, "?temperature_unit=fahrenheit&wind_speed_unit=kn&precipitation_unit=inch"
+					 "&timeformat=unixtime&cell_selection=sea&length_unit=metric"
+					 "&domains=cams_global");
 }
 
 } // namespace

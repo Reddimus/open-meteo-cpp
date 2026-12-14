@@ -1,10 +1,9 @@
 // Copyright (c) 2026 PredictionMarketsAI
 // SPDX-License-Identifier: MIT
 //
-// Glaze-deserializer tests — verify the migration's parse output matches
-// the documented Open-Meteo response shape and the pre-migration behavior
-// (string vs numeric variable detection, NaN-for-null on numeric arrays,
-// optional-units handling, etc.).
+// Glaze-deserializer tests — verify parse output shape across weather,
+// multi-coordinate batch arrays, unixtime timestamps, minutely_15, elevation,
+// geocoding, and seasonal responses.
 
 #include "open_meteo/models/common.hpp"
 #include "open_meteo/models/elevation.hpp"
@@ -15,6 +14,7 @@
 #include <cmath>
 #include <gtest/gtest.h>
 #include <string>
+#include <vector>
 
 namespace open_meteo {
 namespace {
@@ -48,32 +48,98 @@ TEST(GlazeDeserializerTest, ParsesForecastWithMixedNumericAndStringSeries) {
 	EXPECT_EQ(resp.timezone_abbreviation, "EDT");
 
 	ASSERT_TRUE(resp.hourly.has_value());
-	ASSERT_EQ(resp.hourly->time.size(), 3u);
+	ASSERT_EQ(resp.hourly->time.size(), 3U);
 	EXPECT_EQ(resp.hourly->time[0], "2026-05-11T00:00");
 
-	// Numeric series — null becomes NaN
 	std::unordered_map<std::string, std::vector<double>>::const_iterator t_it =
 		resp.hourly->values.find("temperature_2m");
 	ASSERT_NE(t_it, resp.hourly->values.end());
-	ASSERT_EQ(t_it->second.size(), 3u);
+	ASSERT_EQ(t_it->second.size(), 3U);
 	EXPECT_DOUBLE_EQ(t_it->second[0], 12.3);
 	EXPECT_TRUE(std::isnan(t_it->second[1]));
 	EXPECT_DOUBLE_EQ(t_it->second[2], 13.1);
 
-	// String series — landed in string_values, NOT values
 	EXPECT_EQ(resp.hourly->values.find("weather_code"), resp.hourly->values.end());
 	std::unordered_map<std::string, std::vector<std::string>>::const_iterator w_it =
 		resp.hourly->string_values.find("weather_code");
 	ASSERT_NE(w_it, resp.hourly->string_values.end());
-	ASSERT_EQ(w_it->second.size(), 3u);
+	ASSERT_EQ(w_it->second.size(), 3U);
 	EXPECT_EQ(w_it->second[1], "partly_cloudy");
 
 	ASSERT_TRUE(resp.hourly_units.has_value());
 	EXPECT_EQ((*resp.hourly_units)["temperature_2m"], "°C");
 
-	// Daily/current absent => empty optional
 	EXPECT_FALSE(resp.daily.has_value());
 	EXPECT_FALSE(resp.current.has_value());
+}
+
+TEST(GlazeDeserializerTest, ParsesMultiCoordinateBatchUnixtimeAndMinutely15) {
+	const std::string body = R"([
+		{
+			"latitude": 40.71,
+			"longitude": -73.99,
+			"elevation": 32.0,
+			"utc_offset_seconds": 0,
+			"timezone": "GMT",
+			"current_units": {"time": "unixtime", "temperature_2m": "°C"},
+			"current": {"time": 1797239700, "temperature_2m": 8.0},
+			"minutely_15_units": {"temperature_2m": "°C"},
+			"minutely_15": {
+				"time": [1797239700, 1797240600],
+				"temperature_2m": [8.0, null]
+			}
+		},
+		{
+			"latitude": 52.51,
+			"longitude": 13.41,
+			"elevation": 38.0,
+			"location_id": 1,
+			"utc_offset_seconds": 0,
+			"timezone": "GMT",
+			"hourly": {
+				"time": [1797206400, 1797210000],
+				"temperature_2m": [4.2, 4.5]
+			}
+		}
+	])";
+
+	std::vector<WeatherResponse> batch;
+	Result<void> r = deserialize_weather_responses(body, batch);
+	ASSERT_TRUE(r.has_value()) << (r ? "" : r.error().message);
+	ASSERT_EQ(batch.size(), 2U);
+
+	ASSERT_TRUE(batch[0].current.has_value());
+	ASSERT_EQ(batch[0].current->unix_time.size(), 1U);
+	EXPECT_EQ(batch[0].current->unix_time[0], 1797239700LL);
+	EXPECT_EQ(batch[0].current->time[0], "1797239700");
+	EXPECT_DOUBLE_EQ(batch[0].current->values.at("temperature_2m").front(), 8.0);
+
+	ASSERT_TRUE(batch[0].minutely_15.has_value());
+	ASSERT_EQ(batch[0].minutely_15->unix_time.size(), 2U);
+	EXPECT_EQ(batch[0].minutely_15->unix_time[1], 1797240600LL);
+	EXPECT_TRUE(std::isnan(batch[0].minutely_15->values.at("temperature_2m")[1]));
+	ASSERT_TRUE(batch[0].minutely_15_units.has_value());
+	EXPECT_EQ((*batch[0].minutely_15_units)["temperature_2m"], "°C");
+
+	ASSERT_TRUE(batch[1].location_id.has_value());
+	EXPECT_EQ(*batch[1].location_id, 1LL);
+	ASSERT_TRUE(batch[1].hourly.has_value());
+	ASSERT_EQ(batch[1].hourly->unix_time.size(), 2U);
+	EXPECT_DOUBLE_EQ(batch[1].hourly->values.at("temperature_2m")[1], 4.5);
+}
+
+TEST(GlazeDeserializerTest, NormalizesSingleObjectInBatchDeserializerAndRejectsNonObjects) {
+	std::vector<WeatherResponse> batch;
+	Result<void> single =
+		deserialize_weather_responses(R"({"latitude":12.5,"longitude":34.5})", batch);
+	ASSERT_TRUE(single.has_value());
+	ASSERT_EQ(batch.size(), 1U);
+	EXPECT_DOUBLE_EQ(batch[0].latitude, 12.5);
+
+	Result<void> bad_elem = deserialize_weather_responses(R"([{"latitude":1.0}, 42])", batch);
+	EXPECT_FALSE(bad_elem.has_value());
+	// Strong guarantee: previous valid `batch` untouched on failure.
+	EXPECT_EQ(batch.size(), 1U);
 }
 
 TEST(GlazeDeserializerTest, ParsesElevationArray) {
@@ -81,7 +147,7 @@ TEST(GlazeDeserializerTest, ParsesElevationArray) {
 	ElevationResponse resp;
 	Result<void> r = deserialize_elevation_response(body, resp);
 	ASSERT_TRUE(r.has_value()) << (r ? "" : r.error().message);
-	ASSERT_EQ(resp.elevation.size(), 3u);
+	ASSERT_EQ(resp.elevation.size(), 3U);
 	EXPECT_DOUBLE_EQ(resp.elevation[0], 17.0);
 	EXPECT_DOUBLE_EQ(resp.elevation[2], 100.25);
 }
@@ -95,10 +161,12 @@ TEST(GlazeDeserializerTest, ParsesGeocodingWithOptionalFields) {
 				"latitude": 40.7128,
 				"longitude": -74.006,
 				"elevation": 10.0,
+				"feature_code": "PPL",
 				"timezone": "America/New_York",
 				"country": "United States",
 				"country_code": "US",
 				"admin1": "New York",
+				"admin4": "Manhattan",
 				"population": 8175133,
 				"postcodes": ["10001", "10002"]
 			},
@@ -119,27 +187,33 @@ TEST(GlazeDeserializerTest, ParsesGeocodingWithOptionalFields) {
 	GeocodingResponse resp;
 	Result<void> r = deserialize_geocoding_response(body, resp);
 	ASSERT_TRUE(r.has_value()) << (r ? "" : r.error().message);
-	ASSERT_EQ(resp.results.size(), 2u);
+	ASSERT_EQ(resp.results.size(), 2U);
 
 	const GeocodingResult& ny = resp.results[0];
 	EXPECT_EQ(ny.id, 5128581);
 	EXPECT_EQ(ny.name, "New York");
+	ASSERT_TRUE(ny.feature_code.has_value());
+	EXPECT_EQ(*ny.feature_code, "PPL");
 	ASSERT_TRUE(ny.admin1.has_value());
 	EXPECT_EQ(*ny.admin1, "New York");
+	ASSERT_TRUE(ny.admin4.has_value());
+	EXPECT_EQ(*ny.admin4, "Manhattan");
 	ASSERT_TRUE(ny.population.has_value());
 	EXPECT_EQ(*ny.population, 8175133);
 	ASSERT_TRUE(ny.postcodes.has_value());
-	ASSERT_EQ(ny.postcodes->size(), 2u);
+	ASSERT_EQ(ny.postcodes->size(), 2U);
 	EXPECT_EQ((*ny.postcodes)[0], "10001");
 
 	const GeocodingResult& nk = resp.results[1];
 	EXPECT_EQ(nk.id, 5128582);
+	EXPECT_FALSE(nk.feature_code.has_value());
 	EXPECT_FALSE(nk.admin1.has_value());
+	EXPECT_FALSE(nk.admin4.has_value());
 	EXPECT_FALSE(nk.population.has_value());
 	EXPECT_FALSE(nk.postcodes.has_value());
 }
 
-TEST(GlazeDeserializerTest, ParsesSeasonalExtras) {
+TEST(GlazeDeserializerTest, ParsesSeasonalExtrasAndBatch) {
 	const std::string body = R"({
 		"latitude": 40.0,
 		"longitude": -74.0,
@@ -159,7 +233,7 @@ TEST(GlazeDeserializerTest, ParsesSeasonalExtras) {
 	ASSERT_TRUE(r.has_value()) << (r ? "" : r.error().message);
 
 	ASSERT_TRUE(resp.six_hourly.has_value());
-	ASSERT_EQ(resp.six_hourly->time.size(), 1u);
+	ASSERT_EQ(resp.six_hourly->time.size(), 1U);
 	ASSERT_TRUE(resp.weekly.has_value());
 	EXPECT_EQ(resp.weekly->time[0], "2026-W19");
 	ASSERT_TRUE(resp.monthly.has_value());
@@ -167,9 +241,14 @@ TEST(GlazeDeserializerTest, ParsesSeasonalExtras) {
 	ASSERT_TRUE(resp.weekly_units.has_value());
 	EXPECT_EQ((*resp.weekly_units)["temperature_2m_mean"], "°C");
 
-	// Standard WeatherResponse fields should be absent (we didn't include them)
 	EXPECT_FALSE(resp.hourly.has_value());
 	EXPECT_FALSE(resp.daily.has_value());
+
+	std::vector<SeasonalResponse> seasonal_batch;
+	Result<void> batch_r =
+		deserialize_seasonal_responses("[" + body + "," + body + "]", seasonal_batch);
+	ASSERT_TRUE(batch_r.has_value());
+	EXPECT_EQ(seasonal_batch.size(), 2U);
 }
 
 TEST(GlazeDeserializerTest, RejectsInvalidJson) {

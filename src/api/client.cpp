@@ -6,8 +6,33 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace open_meteo {
+
+namespace {
+
+Result<std::string> body_or_error(Result<HttpResponse>&& http_result) {
+	if (!http_result) {
+		return std::unexpected(http_result.error());
+	}
+	if (http_result->status_code != 200) {
+		return std::unexpected(Error::from_response(http_result->status_code, http_result->body));
+	}
+	return std::move(http_result->body);
+}
+
+std::string_view extract_url_path(std::string_view full_url) {
+	const std::size_t scheme_end = full_url.find("://");
+	if (scheme_end == std::string_view::npos) {
+		return full_url;
+	}
+	const std::size_t path_start = full_url.find('/', scheme_end + 3);
+	return path_start == std::string_view::npos ? std::string_view{} : full_url.substr(path_start);
+}
+
+} // namespace
 
 // ===== Client Impl =====
 
@@ -20,6 +45,62 @@ struct OpenMeteoClient::Impl {
 	explicit Impl(Config cfg)
 		: config(std::move(cfg)), http(config.http), rate_limiter(config.rate_limit),
 		  retry_policy(config.retry) {}
+
+	[[nodiscard]] std::string resolve(std::string_view base_url) const {
+		if (config.base_url_override && !config.base_url_override->empty()) {
+			std::string prefix = *config.base_url_override;
+			while (!prefix.empty() && prefix.back() == '/') {
+				prefix.pop_back();
+			}
+			prefix += extract_url_path(base_url);
+			return prefix;
+		}
+		std::string url(base_url);
+		if (config.use_customer_endpoints) {
+			constexpr std::string_view kHttpsPrefix = "https://";
+			constexpr std::string_view kCustomerPrefix = "https://customer-";
+			if (url.starts_with(kHttpsPrefix) && !url.starts_with(kCustomerPrefix)) {
+				url.insert(kHttpsPrefix.size(), "customer-");
+			}
+		}
+		return url;
+	}
+
+	[[nodiscard]] Result<HttpResponse> perform_get(const std::string& full_url) {
+		return with_retry(
+			[&] {
+				if (!rate_limiter.acquire()) {
+					return Result<HttpResponse>{
+						std::unexpected(Error::rate_limited("Rate-limit wait exceeded"))};
+				}
+				return http.get(full_url);
+			},
+			retry_policy);
+	}
+
+	template <typename Response, typename Params, typename ParseFn>
+	[[nodiscard]] Result<Response> fetch(std::string_view base_url, const Params& params,
+										 ParseFn&& parse) {
+		const std::string full_url = resolve(base_url) + params.build_query_string();
+		Result<std::string> body = body_or_error(perform_get(full_url));
+		if (!body) {
+			return std::unexpected(body.error());
+		}
+		Response response{};
+		Result<void> status = parse(*body, response);
+		if (!status) {
+			return std::unexpected(status.error());
+		}
+		return response;
+	}
+	template <typename Response, typename Params, typename ParseFn>
+	[[nodiscard]] static Result<Response> execute(Impl* impl, std::string_view base_url,
+												  const Params& params, ParseFn&& parse) {
+		if (impl == nullptr) {
+			return std::unexpected(Error::network("Client not initialized"));
+		}
+		return impl->fetch<Response>(base_url, params, std::forward<ParseFn>(parse));
+	}
 };
 
 OpenMeteoClient::OpenMeteoClient(Config config)
@@ -43,244 +124,152 @@ const HttpClient& OpenMeteoClient::http_client() const {
 	return impl_->http;
 }
 
+std::string OpenMeteoClient::resolve_endpoint_url(std::string_view base_url) const {
+	return resolve_url(base_url);
+}
+
 std::string OpenMeteoClient::resolve_url(std::string_view base_url) const {
-	std::string url(base_url);
-	if (impl_ && impl_->config.use_customer_endpoints) {
-		// Replace "https://" prefix with "https://customer-"
-		// e.g. "https://api.open-meteo.com" -> "https://customer-api.open-meteo.com"
-		constexpr std::string_view https_prefix = "https://";
-		if (url.starts_with(https_prefix)) {
-			url.insert(https_prefix.size(), "customer-");
-		}
-	}
-	return url;
+	return impl_ ? impl_->resolve(base_url) : std::string(base_url);
 }
 
 Result<HttpResponse> OpenMeteoClient::do_get(const std::string& full_url) {
 	if (!impl_) {
 		return std::unexpected(Error::network("Client not initialized"));
 	}
-	return with_retry(
-		[&]() -> Result<HttpResponse> {
-			if (!impl_->rate_limiter.acquire()) {
-				return std::unexpected(Error::rate_limited("Rate-limit wait exceeded"));
-			}
-			return impl_->http.get(full_url);
-		},
-		impl_->retry_policy);
+	return impl_->perform_get(full_url);
 }
 
 // ===== Endpoint implementations =====
-// Each follows the pattern:
-// 1. Build query string from params
-// 2. Construct full URL (base + query)
-// 3. HTTP GET with rate limiting + retry (via do_get)
-// 4. Glaze-parse JSON response via the appropriate deserialize_* helper
-// 5. Return Result<T>
-
-namespace {
-
-// Common HTTP-result handling: status check + body extraction.
-// Returns the body on success, an Error on failure.
-Result<std::string> body_or_error(Result<HttpResponse>&& http_result) {
-	if (!http_result) {
-		return std::unexpected(http_result.error());
-	}
-	if (http_result->status_code != 200) {
-		return std::unexpected(Error::from_response(http_result->status_code, http_result->body));
-	}
-	return std::move(http_result->body);
-}
-
-} // namespace
-
-// ===== Forecast API =====
 
 Result<ForecastResponse> OpenMeteoClient::get_forecast(const ForecastParams& params) {
-	std::string full_url = resolve_url(url::kForecast) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	ForecastResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<ForecastResponse>(impl_.get(), url::kForecast, params,
+										   deserialize_weather_response);
 }
 
-// ===== Historical API =====
+Result<std::vector<ForecastResponse>>
+OpenMeteoClient::get_forecast_batch(const ForecastParams& params) {
+	return Impl::execute<std::vector<ForecastResponse>>(impl_.get(), url::kForecast, params,
+														deserialize_weather_responses);
+}
 
 Result<HistoricalWeatherResponse> OpenMeteoClient::get_historical(const HistoricalParams& params) {
-	std::string full_url = resolve_url(url::kHistorical) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	HistoricalWeatherResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<HistoricalWeatherResponse>(impl_.get(), url::kHistorical, params,
+													deserialize_weather_response);
+}
+
+Result<std::vector<HistoricalWeatherResponse>>
+OpenMeteoClient::get_historical_batch(const HistoricalParams& params) {
+	return Impl::execute<std::vector<HistoricalWeatherResponse>>(
+		impl_.get(), url::kHistorical, params, deserialize_weather_responses);
 }
 
 Result<HistoricalForecastResponse>
 OpenMeteoClient::get_historical_forecast(const HistoricalForecastParams& params) {
-	std::string full_url = resolve_url(url::kHistoricalForecast) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	HistoricalForecastResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<HistoricalForecastResponse>(impl_.get(), url::kHistoricalForecast, params,
+													 deserialize_weather_response);
+}
+
+Result<std::vector<HistoricalForecastResponse>>
+OpenMeteoClient::get_historical_forecast_batch(const HistoricalForecastParams& params) {
+	return Impl::execute<std::vector<HistoricalForecastResponse>>(
+		impl_.get(), url::kHistoricalForecast, params, deserialize_weather_responses);
 }
 
 Result<PreviousRunsResponse> OpenMeteoClient::get_previous_runs(const PreviousRunsParams& params) {
-	std::string full_url = resolve_url(url::kPreviousRuns) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	PreviousRunsResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<PreviousRunsResponse>(impl_.get(), url::kPreviousRuns, params,
+											   deserialize_weather_response);
 }
 
-// ===== Ensemble API =====
+Result<std::vector<PreviousRunsResponse>>
+OpenMeteoClient::get_previous_runs_batch(const PreviousRunsParams& params) {
+	return Impl::execute<std::vector<PreviousRunsResponse>>(impl_.get(), url::kPreviousRuns, params,
+															deserialize_weather_responses);
+}
+
+Result<WeatherResponse>
+OpenMeteoClient::get_satellite_radiation(const SatelliteRadiationParams& params) {
+	return Impl::execute<WeatherResponse>(impl_.get(), url::kSatelliteRadiation, params,
+										  deserialize_weather_response);
+}
+
+Result<std::vector<WeatherResponse>>
+OpenMeteoClient::get_satellite_radiation_batch(const SatelliteRadiationParams& params) {
+	return Impl::execute<std::vector<WeatherResponse>>(impl_.get(), url::kSatelliteRadiation,
+													   params, deserialize_weather_responses);
+}
 
 Result<EnsembleResponse> OpenMeteoClient::get_ensemble(const EnsembleParams& params) {
-	std::string full_url = resolve_url(url::kEnsemble) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	EnsembleResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<EnsembleResponse>(impl_.get(), url::kEnsemble, params,
+										   deserialize_weather_response);
 }
 
-// ===== Marine API =====
+Result<std::vector<EnsembleResponse>>
+OpenMeteoClient::get_ensemble_batch(const EnsembleParams& params) {
+	return Impl::execute<std::vector<EnsembleResponse>>(impl_.get(), url::kEnsemble, params,
+														deserialize_weather_responses);
+}
 
 Result<MarineResponse> OpenMeteoClient::get_marine(const MarineParams& params) {
-	std::string full_url = resolve_url(url::kMarine) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	MarineResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<MarineResponse>(impl_.get(), url::kMarine, params,
+										 deserialize_weather_response);
 }
 
-// ===== Air Quality API =====
+Result<std::vector<MarineResponse>> OpenMeteoClient::get_marine_batch(const MarineParams& params) {
+	return Impl::execute<std::vector<MarineResponse>>(impl_.get(), url::kMarine, params,
+													  deserialize_weather_responses);
+}
 
 Result<AirQualityResponse> OpenMeteoClient::get_air_quality(const AirQualityParams& params) {
-	std::string full_url = resolve_url(url::kAirQuality) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	AirQualityResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<AirQualityResponse>(impl_.get(), url::kAirQuality, params,
+											 deserialize_weather_response);
 }
 
-// ===== Climate API =====
+Result<std::vector<AirQualityResponse>>
+OpenMeteoClient::get_air_quality_batch(const AirQualityParams& params) {
+	return Impl::execute<std::vector<AirQualityResponse>>(impl_.get(), url::kAirQuality, params,
+														  deserialize_weather_responses);
+}
 
 Result<ClimateResponse> OpenMeteoClient::get_climate(const ClimateParams& params) {
-	std::string full_url = resolve_url(url::kClimate) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	ClimateResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<ClimateResponse>(impl_.get(), url::kClimate, params,
+										  deserialize_weather_response);
 }
 
-// ===== Seasonal API =====
+Result<std::vector<ClimateResponse>>
+OpenMeteoClient::get_climate_batch(const ClimateParams& params) {
+	return Impl::execute<std::vector<ClimateResponse>>(impl_.get(), url::kClimate, params,
+													   deserialize_weather_responses);
+}
 
 Result<SeasonalResponse> OpenMeteoClient::get_seasonal(const SeasonalParams& params) {
-	std::string full_url = resolve_url(url::kSeasonal) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	SeasonalResponse response;
-	Result<void> parse = deserialize_seasonal_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<SeasonalResponse>(impl_.get(), url::kSeasonal, params,
+										   deserialize_seasonal_response);
 }
 
-// ===== Flood API =====
+Result<std::vector<SeasonalResponse>>
+OpenMeteoClient::get_seasonal_batch(const SeasonalParams& params) {
+	return Impl::execute<std::vector<SeasonalResponse>>(impl_.get(), url::kSeasonal, params,
+														deserialize_seasonal_responses);
+}
 
 Result<FloodResponse> OpenMeteoClient::get_flood(const FloodParams& params) {
-	std::string full_url = resolve_url(url::kFlood) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	FloodResponse response;
-	Result<void> parse = deserialize_weather_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<FloodResponse>(impl_.get(), url::kFlood, params,
+										deserialize_weather_response);
 }
 
-// ===== Elevation API =====
+Result<std::vector<FloodResponse>> OpenMeteoClient::get_flood_batch(const FloodParams& params) {
+	return Impl::execute<std::vector<FloodResponse>>(impl_.get(), url::kFlood, params,
+													 deserialize_weather_responses);
+}
 
 Result<ElevationResponse> OpenMeteoClient::get_elevation(const ElevationParams& params) {
-	std::string full_url = resolve_url(url::kElevation) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	ElevationResponse response;
-	Result<void> parse = deserialize_elevation_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<ElevationResponse>(impl_.get(), url::kElevation, params,
+											deserialize_elevation_response);
 }
 
-// ===== Geocoding API =====
-
 Result<GeocodingResponse> OpenMeteoClient::get_geocoding(const GeocodingParams& params) {
-	std::string full_url = resolve_url(url::kGeocoding) + params.build_query_string();
-	Result<std::string> body = body_or_error(do_get(full_url));
-	if (!body) {
-		return std::unexpected(body.error());
-	}
-	GeocodingResponse response;
-	Result<void> parse = deserialize_geocoding_response(*body, response);
-	if (!parse) {
-		return std::unexpected(parse.error());
-	}
-	return response;
+	return Impl::execute<GeocodingResponse>(impl_.get(), url::kGeocoding, params,
+											deserialize_geocoding_response);
 }
 
 } // namespace open_meteo

@@ -9,6 +9,7 @@
 #include "open_meteo/models/common.hpp"
 
 #include <string_view>
+#include <vector>
 
 namespace open_meteo {
 
@@ -22,7 +23,13 @@ struct SeasonalResponse : WeatherResponse {
 	std::optional<std::unordered_map<std::string, std::string>> monthly_units;
 };
 
+/// Deserialize a single SeasonalResponse from a complete JSON object.
 [[nodiscard]] Result<void> deserialize_seasonal_response(std::string_view body,
 														 SeasonalResponse& out);
+
+/// Deserialize one or more SeasonalResponse objects from a JSON array (multi-coordinate batch)
+/// or a single JSON object.
+[[nodiscard]] Result<void> deserialize_seasonal_responses(std::string_view body,
+														  std::vector<SeasonalResponse>& out);
 
 } // namespace open_meteo
