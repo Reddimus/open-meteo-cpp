@@ -7,13 +7,17 @@
 #include "open_meteo/open_meteo.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
-#include <sstream>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -28,16 +32,47 @@ void print_usage() {
 		<< "  open-meteo-fetch geocode <query> [--country XX] [--count N]\n";
 }
 
-std::vector<double> parse_csv_doubles(std::string_view input) {
+std::optional<double> parse_finite_double(std::string_view text) {
+	if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) != 0) {
+		return std::nullopt;
+	}
+	const std::string buf(text);
+	char* end = nullptr;
+	errno = 0;
+	const double val = std::strtod(buf.c_str(), &end);
+	if (errno == ERANGE || end != buf.c_str() + buf.size() || !std::isfinite(val)) {
+		return std::nullopt;
+	}
+	return val;
+}
+
+std::optional<int> parse_positive_int(std::string_view text) {
+	if (text.empty()) {
+		return std::nullopt;
+	}
+	int val = 0;
+	const std::from_chars_result res = std::from_chars(text.data(), text.data() + text.size(), val);
+	if (res.ec != std::errc{} || res.ptr != text.data() + text.size() || val <= 0) {
+		return std::nullopt;
+	}
+	return val;
+}
+
+std::optional<std::vector<double>> parse_csv_doubles(std::string_view input) {
 	std::vector<double> out;
 	std::size_t pos = 0;
 	while (pos <= input.size()) {
 		const std::size_t comma = input.find(',', pos);
-		const std::string token(comma == std::string_view::npos ? input.substr(pos)
-																: input.substr(pos, comma - pos));
-		if (!token.empty()) {
-			out.push_back(std::stod(token));
+		const std::string_view token =
+			comma == std::string_view::npos ? input.substr(pos) : input.substr(pos, comma - pos);
+		if (token.empty()) {
+			return std::nullopt;
 		}
+		const std::optional<double> val = parse_finite_double(token);
+		if (!val) {
+			return std::nullopt;
+		}
+		out.push_back(*val);
 		if (comma == std::string_view::npos) {
 			break;
 		}
@@ -110,13 +145,33 @@ int run_forecast(int argc, char** argv) {
 		} else if (arg == "--unixtime") {
 			params.timeformat =
 				std::string(open_meteo::to_query_value(open_meteo::TimeFormat::Unixtime));
+		} else if (arg.starts_with("--")) {
+			std::cerr << "Unknown option for forecast: " << arg << "\n";
+			return EXIT_FAILURE;
 		} else if (positional == 0) {
-			params.latitude = std::stod(std::string(arg));
+			const std::optional<double> lat = parse_finite_double(arg);
+			if (!lat) {
+				std::cerr << "Invalid latitude: " << arg << "\n";
+				return EXIT_FAILURE;
+			}
+			params.latitude = *lat;
 			++positional;
 		} else if (positional == 1) {
-			params.longitude = std::stod(std::string(arg));
+			const std::optional<double> lon = parse_finite_double(arg);
+			if (!lon) {
+				std::cerr << "Invalid longitude: " << arg << "\n";
+				return EXIT_FAILURE;
+			}
+			params.longitude = *lon;
 			++positional;
+		} else {
+			std::cerr << "Unexpected extra argument for forecast: " << arg << "\n";
+			return EXIT_FAILURE;
 		}
+	}
+	if (positional == 1) {
+		std::cerr << "forecast requires both <lat> and <lon> when specifying coordinates\n";
+		return EXIT_FAILURE;
 	}
 
 	open_meteo::OpenMeteoClient client{open_meteo::OpenMeteoClient::Config{}};
@@ -131,13 +186,19 @@ int run_forecast(int argc, char** argv) {
 }
 
 int run_batch(int argc, char** argv) {
-	if (argc < 4) {
-		std::cerr << "batch requires <lat1,lat2,...> <lon1,lon2,...>\n";
+	if (argc != 4) {
+		std::cerr << "batch requires exactly <lat1,lat2,...> <lon1,lon2,...>\n";
+		return EXIT_FAILURE;
+	}
+	const std::optional<std::vector<double>> lats = parse_csv_doubles(argv[2]);
+	const std::optional<std::vector<double>> lons = parse_csv_doubles(argv[3]);
+	if (!lats || !lons || lats->size() != lons->size()) {
+		std::cerr << "batch requires equal-length comma-separated numeric coordinates\n";
 		return EXIT_FAILURE;
 	}
 	open_meteo::ForecastParams params;
-	params.latitudes = parse_csv_doubles(argv[2]);
-	params.longitudes = parse_csv_doubles(argv[3]);
+	params.latitudes = *lats;
+	params.longitudes = *lons;
 	params.current = std::vector<std::string>{"temperature_2m", "wind_speed_10m"};
 	params.forecast_days = 1;
 
@@ -176,15 +237,39 @@ int run_air_quality(int argc, char** argv) {
 	int positional = 0;
 	for (int i = 2; i < argc; ++i) {
 		const std::string_view arg(argv[i]);
-		if (arg == "--domain" && i + 1 < argc) {
+		if (arg == "--domain") {
+			if (i + 1 >= argc) {
+				std::cerr << "Missing value for --domain\n";
+				return EXIT_FAILURE;
+			}
 			params.domains = argv[++i];
+		} else if (arg.starts_with("--")) {
+			std::cerr << "Unknown option for air-quality: " << arg << "\n";
+			return EXIT_FAILURE;
 		} else if (positional == 0) {
-			params.latitude = std::stod(std::string(arg));
+			const std::optional<double> lat = parse_finite_double(arg);
+			if (!lat) {
+				std::cerr << "Invalid latitude: " << arg << "\n";
+				return EXIT_FAILURE;
+			}
+			params.latitude = *lat;
 			++positional;
 		} else if (positional == 1) {
-			params.longitude = std::stod(std::string(arg));
+			const std::optional<double> lon = parse_finite_double(arg);
+			if (!lon) {
+				std::cerr << "Invalid longitude: " << arg << "\n";
+				return EXIT_FAILURE;
+			}
+			params.longitude = *lon;
 			++positional;
+		} else {
+			std::cerr << "Unexpected extra argument for air-quality: " << arg << "\n";
+			return EXIT_FAILURE;
 		}
+	}
+	if (positional == 1) {
+		std::cerr << "air-quality requires both <lat> and <lon> when specifying coordinates\n";
+		return EXIT_FAILURE;
 	}
 
 	open_meteo::OpenMeteoClient client{open_meteo::OpenMeteoClient::Config{}};
@@ -223,10 +308,26 @@ int run_geocode(int argc, char** argv) {
 	params.language = "en";
 	for (int i = 3; i < argc; ++i) {
 		const std::string_view arg(argv[i]);
-		if (arg == "--country" && i + 1 < argc) {
+		if (arg == "--country") {
+			if (i + 1 >= argc) {
+				std::cerr << "Missing value for --country\n";
+				return EXIT_FAILURE;
+			}
 			params.country_code = argv[++i];
-		} else if (arg == "--count" && i + 1 < argc) {
-			params.count = std::stoi(argv[++i]);
+		} else if (arg == "--count") {
+			if (i + 1 >= argc) {
+				std::cerr << "Missing value for --count\n";
+				return EXIT_FAILURE;
+			}
+			const std::optional<int> parsed = parse_positive_int(argv[++i]);
+			if (!parsed) {
+				std::cerr << "Invalid --count value (expected positive integer)\n";
+				return EXIT_FAILURE;
+			}
+			params.count = *parsed;
+		} else {
+			std::cerr << "Unknown option for geocode: " << arg << "\n";
+			return EXIT_FAILURE;
 		}
 	}
 

@@ -6,7 +6,6 @@
   "license": "MIT",
   "dependencies": [
     "curl",
-    "openssl",
     {
       "name": "vcpkg-cmake",
       "host": true

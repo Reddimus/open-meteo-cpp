@@ -240,6 +240,8 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release `
             -DOPEN_METEO_BUILD_TESTS=ON `
             -DOPEN_METEO_BUILD_EXAMPLES=ON `
+            -DOPEN_METEO_BUILD_CLI=ON `
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON `
             "-DCMAKE_TOOLCHAIN_FILE=$env:CMAKE_TOOLCHAIN_FILE" `
             "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TARGET_TRIPLET"
           cmake --build build --config Release -j

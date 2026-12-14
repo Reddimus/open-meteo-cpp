@@ -154,9 +154,13 @@ using SatelliteRadiationParams = HistoricalParams;
 
 // ===== Previous Runs =====
 
-/// Parameters for the Previous Runs API (previous-runs-api.open-meteo.com/v1/forecast)
+/// Parameters for the Previous Runs API (previous-runs-api.open-meteo.com/v1/forecast).
+/// Select forecast models via inherited `models` (`models=`) and lead-time offsets via
+/// variable suffixes (for example `temperature_2m_previous_day1`).
 struct PreviousRunsParams : ForecastFields {
+	/// Optional override emitting `model_name=` when needed for non-standard proxies.
 	std::optional<std::string> model_name;
+	/// Optional override emitting `previous_day=` when needed for non-standard proxies.
 	std::optional<int> previous_day;
 
 	[[nodiscard]] std::string build_query_string() const;

@@ -133,12 +133,12 @@ void append_list_param(std::string& query, const std::string& key,
 
 void append_double_list_param(std::string& query, const std::string& key,
 							  const std::vector<double>& values) {
-	append_joined_list(query, key, values, [](double v) { return std::format("{:g}", v); });
+	append_joined_list(query, key, values, [](double v) { return std::format("{}", v); });
 }
 
 void append_param(std::string& query, const std::string& key, double value) {
-	// {:g} matches shortest round-trippable representation without trailing zeros.
-	append_param(query, key, std::format("{:g}", value));
+	// Default float format uses std::to_chars shortest round-trippable representation.
+	append_param(query, key, std::format("{}", value));
 }
 
 void append_param(std::string& query, const std::string& key, int value) {
@@ -180,11 +180,7 @@ std::string PreviousRunsParams::build_query_string() const {
 	if (model_name) {
 		append_param(query, "model_name", *model_name);
 	} else if (models) {
-		if (models->size() == 1) {
-			append_param(query, "model_name", models->front());
-		} else {
-			append_list_param(query, "models", *models);
-		}
+		append_list_param(query, "models", *models);
 	}
 	append_opt(query, "previous_day", previous_day);
 	return query;

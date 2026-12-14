@@ -129,7 +129,7 @@ public:
 		return "http://127.0.0.1:" + std::to_string(port_);
 	}
 
-	[[nodiscard]] std::string base_url() const { return origin_url() + "/trade-api/v2"; }
+	[[nodiscard]] std::string base_url() const { return origin_url() + "/v1"; }
 
 	[[nodiscard]] std::size_t request_count() const {
 		const std::scoped_lock lock(mutex_);
@@ -281,7 +281,7 @@ TEST(HttpClient, EncodesApiKeysAndSupportsAbsoluteUrls) {
 	std::string url = server.base_url() + "/weather?x=1";
 	url.replace(0, 4, "HTTP");
 	ASSERT_TRUE(client.get(url));
-	EXPECT_EQ(server.last().target, "/trade-api/v2/weather?x=1&apikey=a%26b%3D1");
+	EXPECT_EQ(server.last().target, "/v1/weather?x=1&apikey=a%26b%3D1");
 }
 
 TEST(HttpClient, RejectsMovedFromClientsAndNonHttpProtocols) {
@@ -297,7 +297,7 @@ TEST(HttpClient, RelativeQueriesMayContainUrls) {
 	LoopbackServer server(http_response(200, "{}"));
 	open_meteo::HttpClient client({.base_url = server.base_url()});
 	ASSERT_TRUE(client.get("/weather?reference=https://example.com"));
-	EXPECT_EQ(server.last().target, "/trade-api/v2/weather?reference=https://example.com");
+	EXPECT_EQ(server.last().target, "/v1/weather?reference=https://example.com");
 }
 
 TEST(OpenMeteoClientEndToEnd, ResolvesMarineAndCustomerEndpointsWithoutDoublePrefix) {

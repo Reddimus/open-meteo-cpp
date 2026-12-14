@@ -27,7 +27,7 @@ TEST(PreviousRunsParamsTest, PrefersExplicitModelNameOverModels) {
 	EXPECT_EQ(query.find("models="), std::string::npos);
 }
 
-TEST(PreviousRunsParamsTest, NormalizesSingletonModelsToModelName) {
+TEST(PreviousRunsParamsTest, KeepsSingletonModelsAsModelsList) {
 	PreviousRunsParams params;
 	params.latitude = 47.61;
 	params.longitude = -122.33;
@@ -37,8 +37,8 @@ TEST(PreviousRunsParamsTest, NormalizesSingletonModelsToModelName) {
 
 	const std::string query = params.build_query_string();
 
-	EXPECT_NE(query.find("model_name=nbm"), std::string::npos);
-	EXPECT_EQ(query.find("models="), std::string::npos);
+	EXPECT_NE(query.find("models=nbm"), std::string::npos);
+	EXPECT_EQ(query.find("model_name="), std::string::npos);
 }
 
 TEST(PreviousRunsParamsTest, KeepsMultiModelRequestsAsModelsList) {
@@ -151,6 +151,22 @@ TEST(EndpointParamsTest, TypedEnumAppendOverloadsSerializeWireValues) {
 	EXPECT_EQ(query, "?temperature_unit=fahrenheit&wind_speed_unit=kn&precipitation_unit=inch"
 					 "&timeformat=unixtime&cell_selection=sea&length_unit=metric"
 					 "&domains=cams_global");
+}
+
+TEST(ForecastParamsTest, PreservesHighPrecisionCoordinatesWithoutSixDigitTruncation) {
+	ForecastParams params;
+	params.latitude = 52.520008;
+	params.longitude = -122.419416;
+	const std::string single = params.build_query_string();
+	EXPECT_NE(single.find("latitude=52.520008"), std::string::npos);
+	EXPECT_NE(single.find("longitude=-122.419416"), std::string::npos);
+
+	ForecastParams multi;
+	multi.latitudes = {52.520008, 139.650311};
+	multi.longitudes = {-122.419416, 35.676192};
+	const std::string batch = multi.build_query_string();
+	EXPECT_NE(batch.find("latitude=52.520008,139.650311"), std::string::npos);
+	EXPECT_NE(batch.find("longitude=-122.419416,35.676192"), std::string::npos);
 }
 
 } // namespace

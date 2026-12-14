@@ -6,7 +6,7 @@ class OpenMeteoCpp < Formula
   license "MIT"
   head "https://github.com/Reddimus/open-meteo-cpp.git", branch: "main"
 
-  depends_on "cmake" => :build
+  depends_on "cmake" => [:build, :test]
   depends_on "curl"
 
   resource "glaze" do

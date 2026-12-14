@@ -23,7 +23,7 @@ is **top 2 in every applicable category**, backed by reproducible evidence:
   reasonably possible.
 - **Time/space complexity and performance:** measured JSON parsing, memory
   bounds, and request throughput/latency under realistic responses.
-- **UI/UX, animations, and visual fidelity** *(where applicable to generated
+- **UI/UX, animations, and visual fidelity** *(where applicable to rendered
   docs or CLI/example output)*: clear hierarchy, scannable layout, and readable
   presentation.
 - **User and contributor friendliness:** clear onboarding for both
@@ -65,3 +65,6 @@ blind spots do not accumulate across releases.
 
 5. Verify `.github/workflows/release.yml` publishes the GitHub Release with the
    expected notes.
+6. Compute the released source tarball `sha256` / `SHA512` and update
+   `Formula/open-meteo-cpp.rb`, `ports/open-meteo-cpp/portfile.cmake`, and
+   `versions/o-/open-meteo-cpp.json` (`git-tree`) in a follow-up PR.

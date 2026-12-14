@@ -3,6 +3,7 @@
 
 #include "open_meteo/models/params.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -83,9 +84,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 	open_meteo::ForecastParams forecast;
 	forecast.latitude = consume_double(cur, rem);
 	forecast.longitude = consume_double(cur, rem);
-	if (rem > 0 && (cur[0] & 1U) != 0U) {
-		forecast.latitudes = {forecast.latitude, consume_double(cur, rem)};
-		forecast.longitudes = {forecast.longitude, consume_double(cur, rem)};
+	if (rem > 0) {
+		const std::uint8_t flags = cur[0];
+		++cur;
+		--rem;
+		if ((flags & 1U) != 0U) {
+			forecast.latitudes = {forecast.latitude, consume_double(cur, rem)};
+			forecast.longitudes = {forecast.longitude, consume_double(cur, rem)};
+		}
 	}
 	forecast.hourly = std::vector<std::string>{val, extra};
 	forecast.models = std::vector<std::string>{key};

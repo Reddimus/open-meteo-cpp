@@ -251,6 +251,37 @@ TEST(GlazeDeserializerTest, ParsesSeasonalExtrasAndBatch) {
 	EXPECT_EQ(seasonal_batch.size(), 2U);
 }
 
+TEST(GlazeDeserializerTest, RejectsOutOfRangeIntegerTimestampsAndIdsSafely) {
+	const std::string body = R"({
+		"latitude": 40.71,
+		"longitude": -74.0,
+		"utc_offset_seconds": 1e30,
+		"location_id": 9223372036854775808,
+		"hourly": {
+			"time": [9223372036854775808, -1e30, 1797206400],
+			"temperature_2m": [12.5, null, 13.0]
+		},
+		"current": {
+			"time": 9223372036854775808,
+			"temperature_2m": 11.0
+		}
+	})";
+
+	WeatherResponse resp;
+	Result<void> r = deserialize_weather_response(body, resp);
+	ASSERT_TRUE(r.has_value()) << (r ? "" : r.error().message);
+	EXPECT_FALSE(resp.location_id.has_value());
+	EXPECT_EQ(resp.utc_offset_seconds, 0);
+	ASSERT_TRUE(resp.hourly.has_value());
+	ASSERT_EQ(resp.hourly->unix_time.size(), 3U);
+	EXPECT_EQ(resp.hourly->unix_time[0], 0);
+	EXPECT_EQ(resp.hourly->unix_time[1], 0);
+	EXPECT_EQ(resp.hourly->unix_time[2], 1797206400LL);
+	ASSERT_TRUE(resp.current.has_value());
+	EXPECT_TRUE(resp.current->unix_time.empty());
+	EXPECT_EQ(resp.current->time.size(), 1U);
+}
+
 TEST(GlazeDeserializerTest, RejectsInvalidJson) {
 	const std::string body = R"({"latitude": "this is not a number)";
 	ForecastResponse resp;

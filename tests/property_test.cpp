@@ -192,13 +192,8 @@ TEST(PropertyTest, MultiCoordinateAndPreviousRunsQueryInvariants) {
 		}
 		prev.models = models;
 		const std::string prev_query = prev.build_query_string();
-		if (n_models == 1) {
-			EXPECT_NE(prev_query.find("model_name=model_0"), std::string::npos);
-			EXPECT_EQ(prev_query.find("models="), std::string::npos);
-		} else {
-			EXPECT_NE(prev_query.find("models="), std::string::npos);
-			EXPECT_EQ(prev_query.find("model_name="), std::string::npos);
-		}
+		EXPECT_NE(prev_query.find("models="), std::string::npos);
+		EXPECT_EQ(prev_query.find("model_name="), std::string::npos);
 	}
 }
 

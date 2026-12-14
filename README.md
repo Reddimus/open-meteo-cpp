@@ -144,7 +144,7 @@ sequenceDiagram
 | 1 | [Forecast](https://open-meteo.com/en/docs) | `get_forecast()` | `get_forecast_batch()` | `hourly`, `daily`, `current`, `minutely_15`, `models`, `timeformat`, `tilt`, `azimuth` |
 | 2 | [Historical Weather](https://open-meteo.com/en/docs/historical-weather-api) | `get_historical()` | `get_historical_batch()` | `start_date`, `end_date`, `models`, `timeformat`, `cell_selection`, `tilt`, `azimuth` |
 | 3 | [Historical Forecast](https://open-meteo.com/en/docs/historical-forecast-api) | `get_historical_forecast()` | `get_historical_forecast_batch()` | `hourly`, `daily`, `minutely_15`, `models`, `start_date`, `end_date` |
-| 4 | [Previous Runs](https://open-meteo.com/en/docs/previous-runs-api) | `get_previous_runs()` | `get_previous_runs_batch()` | `model_name` (or singleton `models`), `previous_day`, `hourly`, `daily` |
+| 4 | [Previous Runs](https://open-meteo.com/en/docs/previous-runs-api) | `get_previous_runs()` | `get_previous_runs_batch()` | `models`, `_previous_dayN` variables, `hourly`, `daily` |
 | 5 | [Ensemble](https://open-meteo.com/en/docs/ensemble-api) | `get_ensemble()` | `get_ensemble_batch()` | Multi-model `models`, `forecast_days` (16+), per-member series |
 | 6 | [Marine](https://open-meteo.com/en/docs/marine-weather-api) | `get_marine()` | `get_marine_batch()` | `marine-api.open-meteo.com`, `models`, `length_unit`, wave/swell/current variables |
 | 7 | [Air Quality](https://open-meteo.com/en/docs/air-quality-api) | `get_air_quality()` | `get_air_quality_batch()` | `domains` (`auto`/`cams_europe`/`cams_global`), pollen, PM2.5/PM10, US/EU AQI |
@@ -156,7 +156,7 @@ sequenceDiagram
 
 Also included: `get_satellite_radiation()` / `get_satellite_radiation_batch()` targeting `satellite-api.open-meteo.com/v1/archive` (`eumetsat_sarah3`, `jma_jaxa_himawari`, `tilt`, `azimuth`).
 
-For the Previous Runs API, single-model requests resolve to `model_name=<model>`: `PreviousRunsParams` prefers `model_name` when set and normalizes singleton `models={...}` to `model_name=`, while preserving `models=` for multi-model lists.
+For the Previous Runs API, `PreviousRunsParams` serializes `models` as `models=` for both single-model and multi-model requests; select archived lead-time offsets via variable suffixes such as `temperature_2m_previous_day1` (`model_name`/`previous_day` remain optional compatibility overrides).
 
 ## Requirements & Compiler Floors
 
@@ -225,7 +225,7 @@ target_link_libraries(your_app PRIVATE open_meteo::open_meteo)
 ### vcpkg & Homebrew Scaffolding
 
 - **vcpkg**: Root [`vcpkg.json`](vcpkg.json) supports manifest mode; overlay port and registry scaffolding live under [`ports/open-meteo-cpp/`](ports/open-meteo-cpp/) and [`versions/`](versions/).
-- **Homebrew**: Formula scaffolding lives at [`Formula/open-meteo-cpp.rb`](Formula/open-meteo-cpp.rb).
+- **Homebrew**: Formula scaffolding lives at [`Formula/open-meteo-cpp.rb`](Formula/open-meteo-cpp.rb) (install with `--HEAD` until tagged release checksums are pinned).
 
 ## Runtime Contracts & Limits
 
