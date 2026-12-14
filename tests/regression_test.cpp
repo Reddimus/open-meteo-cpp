@@ -108,5 +108,5 @@ TEST(Regression, MovedFromApiClientsReturnErrors) {
 	OpenMeteoClient first(OpenMeteoClient::Config{});
 	OpenMeteoClient second(std::move(first));
 	EXPECT_FALSE(first.get_elevation({}));
-	EXPECT_THROW(first.http_client(), std::logic_error);
+	EXPECT_THROW((void)first.http_client(), std::logic_error);
 }

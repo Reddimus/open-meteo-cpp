@@ -6,6 +6,48 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- **Multi-coordinate batch support**: `CoordinateParams::latitudes`/`longitudes`, `deserialize_weather_responses()`, `deserialize_seasonal_responses()`, and `OpenMeteoClient::get_*_batch()` across coordinate endpoints (plus `Location::location_id`).
+- **Upstream Open-Meteo `v1.31.2` parameter & schema coverage**:
+  - `timeformat` (`iso8601` / `unixtime`) with exact `std::int64_t` `TimeseriesData::unix_time` decoding (both array and scalar `current` blocks).
+  - `minutely_15` / `minutely_15_units` timeseries support plus `forecast_hours`, `past_hours`, `forecast_minutely_15`, `past_minutely_15`.
+  - Solar radiation `tilt`/`azimuth` fields and `url::kSatelliteRadiation` (`get_satellite_radiation()`, `get_satellite_radiation_batch()`).
+  - `MarineParams::models` and `LengthUnit` helper enum.
+  - `AirQualityParams::domains` and `AirQualityDomain` helper enum (`auto`, `cams_europe`, `cams_global`).
+  - `GeocodingParams::country_code` (wire `countryCode`) plus optional `GeocodingResult::feature_code` and `admin4`.
+  - `ClimateParams::disable_bias_correction`, `FloodParams::models`, and typed enum `append_param()` overloads.
+  - `OpenMeteoClient::Config::base_url_override` and `OpenMeteoClient::resolve_endpoint_url()` for self-hosted deployments and offline loopback testing.
+- **Fuzzing, seed corpus & property tests**:
+  - Opt-in LLVM Clang `libFuzzer` targets (`OPEN_METEO_BUILD_FUZZERS`) covering weather/seasonal/batch decoding, error/elevation/geocoding decoding, and URL query encoding.
+  - Committed seed corpus (`tests/fuzz/corpus/`, `.gitattributes` `-text`) replayed deterministically in CTest across exact-sized non-NUL-terminated buffers (`open_meteo_corpus_replay_test`) and in CI Clang 19 (`-runs=0`).
+  - Deterministic `SplitMix64` property-based test suite (`open_meteo_property_test`) verifying query round-trips, null-to-NaN position preservation, and `RateLimiter` token-bucket invariants.
+- **Benchmarks & CLI**:
+  - Opt-in Google Benchmark `v1.10.0` suite (`OPEN_METEO_BUILD_BENCHMARKS`) measuring dense JSON decode throughput and heap allocation discipline via isolated `benchmarks/alloc_counter.cpp`.
+  - Opt-in `open-meteo-fetch` CLI (`OPEN_METEO_BUILD_CLI`).
+- **Build hardening, static analysis & CI**:
+  - `OPEN_METEO_WARNINGS_AS_ERRORS`, `OPEN_METEO_ENABLE_THREAD_SANITIZER`, hardened ASan+UBSan (`-fno-sanitize-recover=all`), and `CMAKE_CXX_SCAN_FOR_MODULES OFF`.
+  - `.clang-tidy` configuration plus CI jobs for `clang-tidy` (`clang++-18 -stdlib=libc++`), `tsan`, `build-linux-clang19` libFuzzer replay, and `build-linux-arm64`.
+- **Docs, visuals & packaging**:
+  - Doxygen API reference (`docs/Doxyfile`, `WARN_AS_ERROR = FAIL_ON_WARNINGS`), `make docs`, and `.github/workflows/docs.yml` for GitHub Pages.
+  - Architecture/rate-limit diagram (`docs/assets/architecture.svg`), VHS CLI demo (`docs/assets/demo.gif`, `docs/demo.tape`), and refreshed `README.md` / `CONTRIBUTING.md`.
+  - Root `vcpkg.json` manifest (used by Windows CI in manifest mode), overlay port (`ports/open-meteo-cpp/`), registry `versions/`, and Homebrew formula (`Formula/open-meteo-cpp.rb`).
+
+### Fixed
+
+- Fixed `url::kMarine` from `https://api.open-meteo.com/v1/marine` (404) to `https://marine-api.open-meteo.com/v1/marine`.
+- Prevented double `customer-` prefixing in `OpenMeteoClient::resolve_url()`.
+- Added strict IEEE-754 bounds checks when converting JSON numeric values to `std::int64_t`.
+- Honored `CLANG_FORMAT` override variable in `Makefile` `lint` and `format` targets.
+
+### Changed
+
+- Upgraded Glaze to `v9.1.0` and GoogleTest to `v1.18.0` via pinned URL + SHA256 archives.
+- Factored shared parameter mixins, bounded JSON readers, and client request execution helpers to remove duplicated blocks across `include/` and `src/`.
+- Pinned GitHub Actions workflows to full commit SHAs and switched Windows CI to vcpkg manifest mode.
+
 ## [0.4.0] - 2026-10-25
 
 ### Fixed
@@ -187,7 +229,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Built-in rate limiting + retry with exponential backoff
 - Mermaid architecture diagrams + citations in README
 
-[Unreleased]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.1.3...v0.2.0

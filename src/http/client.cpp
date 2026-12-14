@@ -14,7 +14,7 @@ bool is_absolute_url(std::string_view value) {
 		return false;
 	}
 	const char first = value.front();
-	if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z'))) {
+	if ((first < 'a' || first > 'z') && (first < 'A' || first > 'Z')) {
 		return false;
 	}
 	return value.substr(0, end).find_first_not_of(
@@ -138,11 +138,11 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 		const std::unique_ptr<char, decltype(&curl_free)> encoded(escaped, &curl_free);
 		const std::size_t fragment = url.find('#');
 		const std::size_t end = fragment == std::string::npos ? url.size() : fragment;
-		const char separator = url.substr(0, end).find('?') == std::string::npos ? '?' : '&';
+		const char separator = url.substr(0, end).contains('?') ? '&' : '?';
 		url.insert(end, std::string(1, separator) + "apikey=" + encoded.get());
 	}
-	if (url.find('\0') != std::string::npos || invalid_header(config.user_agent) ||
-		invalid_header(config.api_key) || config.timeout < std::chrono::seconds::zero()) {
+	if (url.contains('\0') || invalid_header(config.user_agent) || invalid_header(config.api_key) ||
+		config.timeout < std::chrono::seconds::zero()) {
 		return std::unexpected(Error::invalid_request("Invalid URL, header, or timeout"));
 	}
 	using Headers = std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>;

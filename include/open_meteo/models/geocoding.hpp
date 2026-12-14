@@ -24,9 +24,11 @@ struct GeocodingResult {
 	std::string timezone;
 	std::string country;
 	std::string country_code;
+	std::optional<std::string> feature_code;
 	std::optional<std::string> admin1;
 	std::optional<std::string> admin2;
 	std::optional<std::string> admin3;
+	std::optional<std::string> admin4;
 	std::optional<int> population;
 	std::optional<std::vector<std::string>> postcodes;
 };
@@ -37,6 +39,7 @@ struct GeocodingResponse {
 	double generationtime_ms{0.0};
 };
 
+/// Deserialize a GeocodingResponse from a complete JSON object.
 [[nodiscard]] Result<void> deserialize_geocoding_response(std::string_view body,
 														  GeocodingResponse& out);
 

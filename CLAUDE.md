@@ -1,24 +1,31 @@
 # Development
 
-Run `make build`, `make test`, and `make lint`. Use `make format` before
-committing. `make debug` uses build-debug; sanitizers require
-`-DOPEN_METEO_ENABLE_SANITIZERS=ON`. `make consumers` checks installation
-and FetchContent; `python3 tools/test_install_hooks.py` protects custom hooks.
+Run `make build`, `make test`, `make lint`, `make docs`, and `make consumers`.
+Use `make format` before committing. `make debug` uses `build-debug`; sanitizers
+require `-DOPEN_METEO_ENABLE_SANITIZERS=ON` (ASan+UBSan) or
+`-DOPEN_METEO_ENABLE_THREAD_SANITIZER=ON` (TSan). Opt-in builds:
+`-DOPEN_METEO_BUILD_BENCHMARKS=ON`, `-DOPEN_METEO_BUILD_FUZZERS=ON` (LLVM Clang
+only), `-DOPEN_METEO_BUILD_CLI=ON`, `-DOPEN_METEO_WARNINGS_AS_ERRORS=ON`.
+`python3 tools/test_install_hooks.py` protects custom Git hooks.
 
-C++23, namespace open_meteo, tabs, 100 columns. Prefer explicit local types;
-iterators, structured bindings, and lambda closures are exceptions.
+C++23, namespace `open_meteo`, tabs, 100 columns. Prefer explicit local types;
+iterators, structured bindings, and lambda closures are exceptions. Keep zero
+6-line duplicated blocks in `src/` and `include/`.
 
 Layers: core (errors/retry/rate limiting), HTTP (libcurl), models (private
-Glaze 9), API client. The umbrella target is open_meteo::open_meteo.
+Glaze 9.1.0), API client. The umbrella target is `open_meteo::open_meteo`.
 
-Use src/json.hpp options for bounded complete JSON reads. Preserve dynamic
-variable keys and null-to-NaN array positions. Current scalar values become
-one-element arrays. Every retry must acquire a token. HTTP clients and API
-clients need external synchronization; the token bucket is thread-safe.
+Use `src/json.hpp` options for bounded complete JSON reads. Preserve dynamic
+variable keys, null-to-NaN array positions, `unixtime` numeric timestamps, and
+multi-coordinate JSON array batches. Current scalar values become one-element
+arrays. Every retry must acquire a token. HTTP clients and API clients need
+external synchronization; the token bucket is thread-safe.
 
-Coverage is 12 core API families, not the whole upstream product. See README
-for compiler/dependency floors and examples. CI builds and tests Linux,
-macOS, and Windows. Releases follow the version in CMakeLists.txt.
+Coverage is 12 core API families plus Satellite Radiation, not the whole
+upstream product. See `README.md` for compiler/dependency floors, examples, and
+packaging manifests. CI builds and tests Linux (x86_64, ARM64, Clang 18
+`clang-tidy`, Clang 19 libFuzzer replay, TSan), macOS, and Windows (vcpkg
+manifest mode). Releases follow the version in `CMakeLists.txt`.
 
 ## Pre-release council
 

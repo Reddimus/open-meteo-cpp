@@ -6,25 +6,164 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake pkg-config libcurl4-openssl-dev clang-format
+            build-essential cmake ninja-build pkg-config libcurl4-openssl-dev clang-format
 
-      - name: Lint
-        run: make lint
-
-      - name: Build
+      - name: Lint and hook guard
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPEN_METEO_BUILD_TESTS=ON -DOPEN_METEO_BUILD_EXAMPLES=ON
-          cmake --build build -j$(nproc)
+          make lint
+          python3 tools/test_install_hooks.py
+
+      - name: Build Release + Benchmarks + CLI
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=ON \
+            -DOPEN_METEO_BUILD_CLI=ON \
+            -DOPEN_METEO_BUILD_BENCHMARKS=ON \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j"$(nproc)"
+
+      - name: Test Release
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Benchmark dry-run
+        run: ./build/benchmarks/open_meteo_benchmarks --benchmark_dry_run=true
+
+      - name: Build Debug (ASan + UBSan)
+        run: |
+          cmake -B build-san -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=OFF \
+            -DOPEN_METEO_ENABLE_LTO=OFF \
+            -DOPEN_METEO_ENABLE_SANITIZERS=ON \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build-san -j"$(nproc)"
+
+      - name: Test Debug (ASan + UBSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build-san --output-on-failure
+
+      - name: Consumer builds
+        run: make consumers
+
+  tsan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config libcurl4-openssl-dev
+
+      - name: Build Debug (TSan)
+        run: |
+          cmake -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=OFF \
+            -DOPEN_METEO_ENABLE_LTO=OFF \
+            -DOPEN_METEO_ENABLE_THREAD_SANITIZER=ON \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build-tsan -j"$(nproc)"
+
+      - name: Test Debug (TSan)
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: ctest --test-dir build-tsan --output-on-failure
+
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 libc++-18-dev libc++abi-18-dev clang-tidy-18 \
+            cmake ninja-build pkg-config libcurl4-openssl-dev
+
+      - name: Configure with clang++-18 -stdlib=libc++
+        env:
+          CXX: clang++-18
+        run: |
+          cmake -B build-tidy -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=ON \
+            -DOPEN_METEO_ENABLE_LTO=OFF
+          cmake --build build-tidy --target open_meteo_api -j"$(nproc)"
+
+      - name: Run clang-tidy
+        run: |
+          clang-tidy-18 -p build-tidy --warnings-as-errors='*' $(find src -name '*.cpp' | sort)
+
+  build-linux-clang19:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 libclang-rt-19-dev cmake ninja-build pkg-config libcurl4-openssl-dev
+
+      - name: Build libFuzzer targets
+        env:
+          CXX: clang++-19
+        run: |
+          cmake -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DOPEN_METEO_BUILD_FUZZERS=ON \
+            -DOPEN_METEO_BUILD_TESTS=OFF \
+            -DOPEN_METEO_BUILD_EXAMPLES=OFF \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build-fuzz -j"$(nproc)"
+
+      - name: Replay seed corpora
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          ./build-fuzz/tests/fuzz/fuzz_weather_response -runs=0 tests/fuzz/corpus/fuzz_weather_response/*
+          ./build-fuzz/tests/fuzz/fuzz_error_and_models -runs=0 tests/fuzz/corpus/fuzz_error_and_models/*
+          ./build-fuzz/tests/fuzz/fuzz_query_encoding -runs=0 tests/fuzz/corpus/fuzz_query_encoding/*
+
+  build-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config libcurl4-openssl-dev
+
+      - name: Build Release
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=ON \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j"$(nproc)"
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
@@ -35,22 +174,43 @@ jobs:
   build-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install dependencies
         run: |
-          brew install pkg-config curl clang-format
+          brew install pkg-config curl clang-format ninja
 
       - name: Lint
         run: make lint
 
-      - name: Build
+      - name: Build Release + Benchmarks
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPEN_METEO_BUILD_TESTS=ON -DOPEN_METEO_BUILD_EXAMPLES=ON
-          cmake --build build -j$(sysctl -n hw.ncpu)
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=ON \
+            -DOPEN_METEO_BUILD_BENCHMARKS=ON \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
 
-      - name: Test
+      - name: Test Release
         run: ctest --test-dir build --output-on-failure
+
+      - name: Benchmark dry-run
+        run: ./build/benchmarks/open_meteo_benchmarks --benchmark_dry_run=true
+
+      - name: Build and test Debug (ASan + UBSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=0:strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake -B build-san -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DOPEN_METEO_BUILD_TESTS=ON \
+            -DOPEN_METEO_BUILD_EXAMPLES=OFF \
+            -DOPEN_METEO_ENABLE_LTO=OFF \
+            -DOPEN_METEO_ENABLE_SANITIZERS=ON \
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
+          cmake --build build-san -j"$(sysctl -n hw.ncpu)"
+          ctest --test-dir build-san --output-on-failure
 
       - name: Consumer builds
         run: make consumers
@@ -58,21 +218,30 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Install dependencies (vcpkg)
+      - name: Bootstrap vcpkg at manifest baseline
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install `
-            openssl:x64-windows curl:x64-windows
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          $vcpkgDir = Join-Path $env:RUNNER_TEMP "vcpkg"
+          git init $vcpkgDir
+          git -C $vcpkgDir remote add origin https://github.com/microsoft/vcpkg.git
+          git -C $vcpkgDir fetch --depth 1 origin $baseline
+          git -C $vcpkgDir checkout --detach FETCH_HEAD
+          & "$vcpkgDir\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CMAKE_TOOLCHAIN_FILE=$vcpkgDir/scripts/buildsystems/vcpkg.cmake" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VCPKG_TARGET_TRIPLET=x64-windows" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build
+      - name: Build (vcpkg manifest mode)
         shell: pwsh
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPEN_METEO_BUILD_TESTS=ON `
+          cmake -B build -DCMAKE_BUILD_TYPE=Release `
+            -DOPEN_METEO_BUILD_TESTS=ON `
             -DOPEN_METEO_BUILD_EXAMPLES=ON `
+            -DOPEN_METEO_BUILD_CLI=ON `
+            -DOPEN_METEO_WARNINGS_AS_ERRORS=ON `
             "-DCMAKE_TOOLCHAIN_FILE=$env:CMAKE_TOOLCHAIN_FILE" `
             "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TARGET_TRIPLET"
           cmake --build build --config Release -j
@@ -84,5 +253,5 @@ jobs:
   markdown-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: DavidAnson/markdownlint-cli2-action@v23
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: DavidAnson/markdownlint-cli2-action@ded1f9488f68a970bc66ea5619e13e9b52e601cd # v23

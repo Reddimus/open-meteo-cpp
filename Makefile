@@ -4,11 +4,15 @@
 BUILD_DIR ?= build
 BUILD_TYPE ?= Release
 CMAKE_ARGS ?=
+CLANG_FORMAT ?= clang-format
+DOXYGEN ?= doxygen
 CPP_AUTO_AUDIT := python3 tools/cpp_auto_audit.py
 CMAKE := cmake
-NPROC := $(shell nproc 2>/dev/null || echo 4)
+NPROC := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+FORMAT_DIRS := $(wildcard src include tests examples benchmarks)
 
 .PHONY: all build debug test lint clean configure help format pre-commit install-hooks coverage \
+	docs lint-md format-md consumers \
 	run-forecast run-historical run-geocoding run-air-quality run-ensemble
 
 # Default target
@@ -31,28 +35,27 @@ debug:
 test: build
 	@cd $(BUILD_DIR) && ctest --output-on-failure
 
-# Run linting (clang-format check)
+# Run linting (clang-format check + explicit local-type audit)
 lint:
-	@if command -v clang-format >/dev/null 2>&1; then \
+	@if command -v $(CLANG_FORMAT) >/dev/null 2>&1; then \
 		echo "Checking code formatting..."; \
-		find src include tests examples \( -name '*.cpp' -o -name '*.hpp' \) -print0 | \
-			xargs -0 clang-format --dry-run --Werror && \
+		find $(FORMAT_DIRS) \( -name '*.cpp' -o -name '*.hpp' \) -print0 | \
+			xargs -0 $(CLANG_FORMAT) --dry-run --Werror && \
 		echo "Format check passed."; \
 	else \
-		echo "clang-format not found. Install clang-format to run lint."; \
+		echo "$(CLANG_FORMAT) not found. Install clang-format to run lint."; \
 		exit 1; \
 	fi
 	$(CPP_AUTO_AUDIT)
 
-
 # Format code in place
 format:
-	@if command -v clang-format >/dev/null 2>&1; then \
+	@if command -v $(CLANG_FORMAT) >/dev/null 2>&1; then \
 		echo "Formatting code..."; \
-		find src include tests examples \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i; \
+		find $(FORMAT_DIRS) \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 $(CLANG_FORMAT) -i; \
 		echo "Done"; \
 	else \
-		echo "clang-format not found. Install clang-format to format code."; \
+		echo "$(CLANG_FORMAT) not found. Install clang-format to format code."; \
 		exit 1; \
 	fi
 
@@ -67,9 +70,16 @@ coverage:
 	@genhtml build-coverage/coverage_filtered.info --output-directory build-coverage/coverage-report
 	@echo "Coverage report: build-coverage/coverage-report/index.html"
 
-# pre-commit: auto-format, then lint. Run before every commit to avoid
-# the recurring "push -> CI clang-format/auto-audit fail -> follow-up fix
-# PR" loop. Idempotent — `format` re-running is a no-op.
+# Build API reference documentation with Doxygen
+docs:
+	@if command -v $(DOXYGEN) >/dev/null 2>&1; then \
+		$(DOXYGEN) docs/Doxyfile; \
+	else \
+		echo "$(DOXYGEN) not found. Install doxygen to build API docs."; \
+		exit 1; \
+	fi
+
+# pre-commit: auto-format, then lint.
 pre-commit: format lint
 
 # Install a lint-only hook while preserving custom hooks.
@@ -84,15 +94,12 @@ install-hooks:
 	mkdir -p "$$(dirname "$$hook")" && printf '#!/bin/sh\nexec make lint\n' > "$$hook" && \
 	chmod +x "$$hook" && echo "Installed $$hook (runs make lint)"
 
-
 # Clean build artifacts
 clean:
-	@rm -rf $(BUILD_DIR) build-debug build-coverage
-	@echo "Cleaned build directory"
+	@rm -rf $(BUILD_DIR) build-*
+	@echo "Cleaned build directories"
 
 # Run examples — each runs a real HTTP call against api.open-meteo.com.
-# Add a new one by dropping examples/example_<name>.cpp + add_example(<name>)
-# in examples/CMakeLists.txt + a `run-<name>` target here.
 run-forecast: build
 	@./$(BUILD_DIR)/examples/example_forecast
 
@@ -116,8 +123,10 @@ help:
 	@echo "  make build           - Configure and build the SDK (Release)"
 	@echo "  make debug           - Configure and build the SDK (Debug)"
 	@echo "  make test            - Run tests"
-	@echo "  make lint            - Check code formatting"
+	@echo "  make lint            - Check code formatting + explicit local-type audit"
 	@echo "  make format          - Format code in place"
+	@echo "  make docs            - Build Doxygen API documentation"
+	@echo "  make consumers       - Verify installed and FetchContent consumer builds"
 	@echo "  make coverage        - Generate code coverage report (requires lcov)"
 	@echo "  make clean           - Remove build artifacts"
 	@echo "  make help            - Show this help"
@@ -131,10 +140,10 @@ help:
 
 # Markdown linting
 lint-md:
-	npx markdownlint-cli2 "**/*.md"
+	npx --yes markdownlint-cli2 "**/*.md"
 
 format-md:
-	npx markdownlint-cli2 --fix "**/*.md"
+	npx --yes markdownlint-cli2 --fix "**/*.md"
 
 consumers:
 	@bash tools/test_consumers.sh $(CMAKE_ARGS)

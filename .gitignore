@@ -1,6 +1,7 @@
 build/
 build-*/
 cmake-build-*/
+vcpkg_installed/
 .cache/
 compile_commands.json
 
@@ -21,12 +22,8 @@ compile_commands.json
 .DS_Store
 Thumbs.db
 
-# Env
+# Env and credentials
 .env
-*.pem
-
-# === Production-hardening patterns (added 2026-05-02) ===
-# Credentials — never commit secrets to a public SDK
 *.pem
 *.key
 *.p12
@@ -39,7 +36,6 @@ gha-secrets.txt
 
 # Build cache
 _deps/
-build-*/
 
 # Coverage + analysis artifacts
 *.gcov
@@ -49,12 +45,12 @@ coverage/
 *.profraw
 *.profdata
 
-# Sanitizer / valgrind output
+# Sanitizer / profiler / fuzzer scratch output
 asan.log
 ubsan.log
 *.callgrind
 *.cachegrind
-
-# OS noise
-.DS_Store
-Thumbs.db
+crash-*
+leak-*
+oom-*
+timeout-*

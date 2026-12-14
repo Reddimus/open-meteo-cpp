@@ -1,9 +1,8 @@
 # Core library (error, rate limiting, retry)
 #
-# Glaze is header-only and pulled in via include-path only (matching how
-# nlohmann was integrated pre-migration). This sidesteps CMake's "INTERFACE
-# target not in export set" error that fires if we link glaze::glaze
-# directly onto these installable static libs.
+# Glaze is header-only and pulled in via include-path only. This keeps the
+# install export set self-contained and prevents Glaze headers from leaking
+# into downstream consumers.
 add_library(open_meteo_core STATIC
     core/error.cpp
     core/rate_limit.cpp
@@ -14,6 +13,7 @@ target_include_directories(open_meteo_core PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+open_meteo_apply_warnings(open_meteo_core)
 
 # HTTP client library
 add_library(open_meteo_http STATIC
@@ -24,6 +24,7 @@ target_include_directories(open_meteo_http PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+open_meteo_apply_warnings(open_meteo_http)
 
 # Models library (common types, params, geocoding, elevation, seasonal)
 add_library(open_meteo_models STATIC
@@ -38,6 +39,7 @@ target_include_directories(open_meteo_models PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+open_meteo_apply_warnings(open_meteo_models)
 
 # API client library
 add_library(open_meteo_api STATIC
@@ -48,6 +50,7 @@ target_include_directories(open_meteo_api PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+open_meteo_apply_warnings(open_meteo_api)
 
 # Main SDK library (combines all)
 add_library(open_meteo INTERFACE)

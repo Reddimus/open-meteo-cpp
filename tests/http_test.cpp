@@ -1,5 +1,6 @@
-// Runs the real libcurl transport against a loopback HTTP server.
+// Runs the real libcurl transport and OpenMeteoClient against a loopback HTTP server.
 
+#include "open_meteo/client.hpp"
 #include "open_meteo/http_client.hpp"
 
 #ifdef _WIN32
@@ -85,11 +86,14 @@ struct RecordedRequest {
 	std::string body;
 };
 
-/// Accepts connections on 127.0.0.1, records each request, and replies with a
-/// fixed response, or never replies when `response` is empty.
+/// Accepts connections on 127.0.0.1, records each request, and replies from a
+/// sequence of canned responses (repeating the last entry once exhausted).
 class LoopbackServer {
 public:
-	explicit LoopbackServer(std::string response) : response_(std::move(response)) {
+	explicit LoopbackServer(std::string response)
+		: LoopbackServer(std::vector<std::string>{std::move(response)}) {}
+
+	explicit LoopbackServer(std::vector<std::string> responses) : responses_(std::move(responses)) {
 		initialize_sockets();
 		listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
 		sockaddr_in address{};
@@ -121,8 +125,15 @@ public:
 	LoopbackServer(const LoopbackServer&) = delete;
 	LoopbackServer& operator=(const LoopbackServer&) = delete;
 
-	[[nodiscard]] std::string base_url() const {
-		return "http://127.0.0.1:" + std::to_string(port_) + "/trade-api/v2";
+	[[nodiscard]] std::string origin_url() const {
+		return "http://127.0.0.1:" + std::to_string(port_);
+	}
+
+	[[nodiscard]] std::string base_url() const { return origin_url() + "/v1"; }
+
+	[[nodiscard]] std::size_t request_count() const {
+		const std::scoped_lock lock(mutex_);
+		return requests_.size();
 	}
 
 	[[nodiscard]] RecordedRequest last() const {
@@ -171,7 +182,9 @@ private:
 				std::string name = line.substr(0, colon);
 				std::transform(name.begin(), name.end(), name.begin(),
 							   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-				request.headers[name] = line.substr(line.find_first_not_of(' ', colon + 1));
+				const std::size_t val_pos = line.find_first_not_of(' ', colon + 1);
+				request.headers[name] =
+					val_pos == std::string::npos ? std::string{} : line.substr(val_pos);
 			}
 			position = next + 2;
 		}
@@ -188,12 +201,16 @@ private:
 			}
 			request.body.append(buffer.data(), static_cast<std::size_t>(received));
 		}
+		std::size_t index = 0;
 		{
 			const std::scoped_lock lock(mutex_);
+			index = requests_.size();
 			requests_.push_back(request);
 		}
 
-		if (response_.empty()) {
+		const std::string& reply =
+			responses_.empty() ? std::string{} : responses_[std::min(index, responses_.size() - 1)];
+		if (reply.empty()) {
 			while (!stopping_) {
 				std::this_thread::sleep_for(10ms);
 			}
@@ -209,11 +226,10 @@ private:
 		constexpr int kSendFlags = 0;
 #endif
 		std::size_t sent = 0;
-		while (sent < response_.size()) {
-			const int chunk =
-				static_cast<int>(std::min(response_.size() - sent, std::size_t{65536}));
+		while (sent < reply.size()) {
+			const int chunk = static_cast<int>(std::min(reply.size() - sent, std::size_t{65536}));
 			const SocketIoResult written =
-				::send(connection, response_.data() + sent, chunk, kSendFlags);
+				::send(connection, reply.data() + sent, chunk, kSendFlags);
 			if (written <= 0) {
 				return;
 			}
@@ -221,7 +237,7 @@ private:
 		}
 	}
 
-	std::string response_;
+	std::vector<std::string> responses_;
 	Socket listener_{kInvalidSocket};
 	std::uint16_t port_{0};
 	std::atomic<bool> stopping_{false};
@@ -244,6 +260,7 @@ TEST(HttpClient, PreservesBodyAndEmptyHeaders) {
 	EXPECT_EQ(result->body, "hello");
 	EXPECT_EQ(result->headers.back().second, "");
 }
+
 TEST(HttpClient, BoundsDecompressedResponses) {
 	LoopbackServer server(http_response(200, "12345"));
 	open_meteo::HttpClient client({.base_url = server.base_url(), .max_response_bytes = 4});
@@ -251,19 +268,22 @@ TEST(HttpClient, BoundsDecompressedResponses) {
 	ASSERT_FALSE(result);
 	EXPECT_EQ(result.error().code, open_meteo::ErrorCode::InvalidRequest);
 }
+
 TEST(HttpClient, ZeroBodyLimitAllowsLargerResponses) {
 	LoopbackServer server(http_response(200, "12345"));
 	open_meteo::HttpClient client({.base_url = server.base_url(), .max_response_bytes = 0});
 	ASSERT_TRUE(client.get("/weather"));
 }
+
 TEST(HttpClient, EncodesApiKeysAndSupportsAbsoluteUrls) {
 	LoopbackServer server(http_response(200, "{}"));
 	open_meteo::HttpClient client({.base_url = "", .api_key = "a&b=1"});
 	std::string url = server.base_url() + "/weather?x=1";
 	url.replace(0, 4, "HTTP");
 	ASSERT_TRUE(client.get(url));
-	EXPECT_EQ(server.last().target, "/trade-api/v2/weather?x=1&apikey=a%26b%3D1");
+	EXPECT_EQ(server.last().target, "/v1/weather?x=1&apikey=a%26b%3D1");
 }
+
 TEST(HttpClient, RejectsMovedFromClientsAndNonHttpProtocols) {
 	open_meteo::HttpClient first({.base_url = ""});
 	open_meteo::HttpClient second(std::move(first));
@@ -277,6 +297,92 @@ TEST(HttpClient, RelativeQueriesMayContainUrls) {
 	LoopbackServer server(http_response(200, "{}"));
 	open_meteo::HttpClient client({.base_url = server.base_url()});
 	ASSERT_TRUE(client.get("/weather?reference=https://example.com"));
-	EXPECT_EQ(server.last().target, "/trade-api/v2/weather?reference=https://example.com");
+	EXPECT_EQ(server.last().target, "/v1/weather?reference=https://example.com");
 }
+
+TEST(OpenMeteoClientEndToEnd, ResolvesMarineAndCustomerEndpointsWithoutDoublePrefix) {
+	EXPECT_EQ(open_meteo::url::kMarine, "https://marine-api.open-meteo.com/v1/marine");
+
+	open_meteo::OpenMeteoClient::Config cfg;
+	cfg.use_customer_endpoints = true;
+	open_meteo::OpenMeteoClient client(cfg);
+	EXPECT_EQ(client.resolve_endpoint_url(open_meteo::url::kForecast),
+			  "https://customer-api.open-meteo.com/v1/forecast");
+	EXPECT_EQ(client.resolve_endpoint_url(open_meteo::url::kMarine),
+			  "https://customer-marine-api.open-meteo.com/v1/marine");
+	EXPECT_EQ(client.resolve_endpoint_url("https://customer-api.open-meteo.com/v1/forecast"),
+			  "https://customer-api.open-meteo.com/v1/forecast");
+}
+
+TEST(OpenMeteoClientEndToEnd, EveryRetryAcquiresRateLimitToken) {
+	// Two 503 responses followed by 200 OK => requires 3 total tokens.
+	LoopbackServer ok_server(std::vector<std::string>{
+		http_response(503, R"({"error":true,"reason":"busy"})"),
+		http_response(503, R"({"error":true,"reason":"busy"})"),
+		http_response(200, R"({"latitude":40.71,"longitude":-74.0})"),
+	});
+
+	open_meteo::OpenMeteoClient::Config pass_cfg;
+	pass_cfg.base_url_override = ok_server.origin_url();
+	pass_cfg.http.api_key = "key+1/2";
+	pass_cfg.rate_limit = {.max_tokens = 3,
+						   .refill_interval = std::chrono::hours{1},
+						   .initial_tokens = 3,
+						   .max_wait = std::chrono::milliseconds::zero()};
+	pass_cfg.retry = {.initial_delay = std::chrono::milliseconds{1},
+					  .max_delay = std::chrono::milliseconds{2},
+					  .jitter_factor = 0.0,
+					  .max_attempts = 3};
+
+	open_meteo::OpenMeteoClient pass_client(pass_cfg);
+	open_meteo::ForecastParams params;
+	params.latitude = 40.71;
+	params.longitude = -74.0;
+	const open_meteo::Result<open_meteo::ForecastResponse> ok = pass_client.get_forecast(params);
+	ASSERT_TRUE(ok.has_value()) << (ok ? "" : ok.error().message);
+	EXPECT_EQ(ok_server.request_count(), 3U);
+	EXPECT_NE(ok_server.last().target.find("apikey=key%2B1%2F2"), std::string::npos);
+
+	// Now give only 2 tokens with 0ms max_wait: 3rd attempt MUST fail with RateLimited!
+	LoopbackServer limit_server(std::vector<std::string>{
+		http_response(503, R"({"error":true,"reason":"busy"})"),
+		http_response(503, R"({"error":true,"reason":"busy"})"),
+		http_response(200, R"({"latitude":40.71,"longitude":-74.0})"),
+	});
+	open_meteo::OpenMeteoClient::Config fail_cfg = pass_cfg;
+	fail_cfg.base_url_override = limit_server.origin_url();
+	fail_cfg.rate_limit.initial_tokens = 2;
+	open_meteo::OpenMeteoClient fail_client(fail_cfg);
+	const open_meteo::Result<open_meteo::ForecastResponse> limited =
+		fail_client.get_forecast(params);
+	ASSERT_FALSE(limited.has_value());
+	EXPECT_EQ(limited.error().code, open_meteo::ErrorCode::RateLimited);
+	EXPECT_EQ(limit_server.request_count(), 2U);
+}
+
+TEST(OpenMeteoClientEndToEnd, BatchForecastDecodesMultiCoordinateJsonArray) {
+	LoopbackServer server(http_response(
+		200,
+		R"([{"latitude":40.71,"longitude":-74.0,"current":{"time":1797239700,"temperature_2m":8.0}},
+				 {"latitude":52.52,"longitude":13.41,"location_id":1,"current":{"time":1797239700,"temperature_2m":3.5}}])"));
+	open_meteo::OpenMeteoClient::Config cfg;
+	cfg.base_url_override = server.origin_url();
+	open_meteo::OpenMeteoClient client(cfg);
+
+	open_meteo::ForecastParams params;
+	params.latitudes = {40.71, 52.52};
+	params.longitudes = {-74.0, 13.41};
+	params.current = std::vector<std::string>{"temperature_2m"};
+	params.timeformat = "unixtime";
+
+	const open_meteo::Result<std::vector<open_meteo::ForecastResponse>> res =
+		client.get_forecast_batch(params);
+	ASSERT_TRUE(res.has_value()) << (res ? "" : res.error().message);
+	ASSERT_EQ(res->size(), 2U);
+	EXPECT_DOUBLE_EQ((*res)[0].current->values.at("temperature_2m").front(), 8.0);
+	EXPECT_DOUBLE_EQ((*res)[1].current->values.at("temperature_2m").front(), 3.5);
+	EXPECT_NE(server.last().target.find("/v1/forecast?latitude=40.71,52.52&longitude=-74,13.41"),
+			  std::string::npos);
+}
+
 } // namespace

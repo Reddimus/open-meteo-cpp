@@ -1,0 +1,11 @@
+function(open_meteo_add_fuzzer target source)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE open_meteo_models open_meteo_core)
+    target_compile_features(${target} PRIVATE cxx_std_23)
+    target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all)
+    open_meteo_apply_warnings(${target})
+endfunction()
+
+open_meteo_add_fuzzer(fuzz_weather_response fuzz_weather_response.cpp)
+open_meteo_add_fuzzer(fuzz_error_and_models fuzz_error_and_models.cpp)
+open_meteo_add_fuzzer(fuzz_query_encoding fuzz_query_encoding.cpp)

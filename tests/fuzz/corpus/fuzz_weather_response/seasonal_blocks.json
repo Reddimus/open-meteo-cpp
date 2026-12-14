@@ -1,0 +1,1 @@
+{"latitude":40.0,"longitude":-74.0,"elevation":5.0,"utc_offset_seconds":0,"timezone":"GMT","six_hourly":{"time":["2026-05-11T00:00"],"temperature_2m":[10.0]},"weekly":{"time":["2026-W19"],"temperature_2m_mean":[11.5]},"monthly":{"time":["2026-05"],"temperature_2m_mean":[12.0]},"weekly_units":{"temperature_2m_mean":"°C"}}

@@ -49,11 +49,8 @@ struct RetryResult {
 
 /// Determines if an error should be retried
 [[nodiscard]] inline bool should_retry(const Error& error, const RetryPolicy& policy) noexcept {
-	if (policy.retry_on_network_error &&
-		(error.code == ErrorCode::NetworkError || error.code == ErrorCode::Timeout)) {
-		return true;
-	}
-	return false;
+	return policy.retry_on_network_error &&
+		   (error.code == ErrorCode::NetworkError || error.code == ErrorCode::Timeout);
 }
 
 /// Calculate delay for a retry attempt with exponential backoff and jitter
@@ -92,7 +89,7 @@ template <typename Operation>
 		if (result.has_value()) {
 			// Check if we should retry based on response
 			if (should_retry(*result, policy) && attempt < policy.max_attempts) {
-				std::chrono::milliseconds delay = calculate_retry_delay(attempt, policy);
+				const std::chrono::milliseconds delay = calculate_retry_delay(attempt, policy);
 				std::this_thread::sleep_for(delay);
 				continue;
 			}
@@ -101,7 +98,7 @@ template <typename Operation>
 
 		// Check if we should retry based on error
 		if (should_retry(result.error(), policy) && attempt < policy.max_attempts) {
-			std::chrono::milliseconds delay = calculate_retry_delay(attempt, policy);
+			const std::chrono::milliseconds delay = calculate_retry_delay(attempt, policy);
 			std::this_thread::sleep_for(delay);
 			continue;
 		}
@@ -115,7 +112,7 @@ template <typename Operation>
 /// HTTP client wrapper with automatic retries
 class RetryingClient {
 public:
-	RetryingClient(HttpClient& client, RetryPolicy policy = {});
+	explicit RetryingClient(HttpClient& client, RetryPolicy policy = {});
 
 	/// Make a GET request with retries
 	[[nodiscard]] Result<HttpResponse> get(std::string_view path);

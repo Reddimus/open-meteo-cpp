@@ -30,7 +30,7 @@ Error Error::from_response(int status, const std::string& body) {
 	// Try to parse Open-Meteo error JSON response (Glaze).
 	// Format: {"error": true, "reason": "..."}
 	glz::generic root{};
-	glz::error_ctx ec = glz::read<detail::kJsonReadOptions>(root, body);
+	const glz::error_ctx ec = glz::read<detail::kJsonReadOptions>(root, body);
 	if (!ec && root.is_object()) {
 		const glz::generic::object_t& obj = root.get_object();
 		glz::generic::object_t::const_iterator reason_it = obj.find("reason");
