@@ -22,6 +22,21 @@ bool is_absolute_url(std::string_view value) {
 		   std::string_view::npos;
 }
 
+bool is_https_url(std::string_view value) {
+	constexpr std::string_view kScheme = "https://";
+	if (value.size() < kScheme.size()) {
+		return false;
+	}
+	for (std::size_t i = 0; i < kScheme.size(); ++i) {
+		const char c = value[i];
+		const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+		if (lower != kScheme[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 class CurlRuntime {
 public:
 	CurlRuntime() : status_(curl_global_init(CURL_GLOBAL_DEFAULT)) {}
@@ -80,6 +95,7 @@ std::size_t header_callback(char* data, std::size_t size, std::size_t count,
 		const std::string_view line(data, bytes);
 		if (line.starts_with("HTTP/")) {
 			sink.response.headers.clear();
+			sink.response.body.clear();
 		}
 		const std::size_t colon = line.find(':');
 		if (colon != std::string_view::npos) {
@@ -130,6 +146,10 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 	const HttpClientConfig& config = impl_->config;
 	std::string url =
 		is_absolute_url(path) ? std::string(path) : config.base_url + std::string(path);
+	if (invalid_header(url) || invalid_header(config.user_agent) ||
+		invalid_header(config.api_key) || config.timeout < std::chrono::seconds::zero()) {
+		return std::unexpected(Error::invalid_request("Invalid URL, header, or timeout"));
+	}
 	if (!config.api_key.empty()) {
 		char* escaped = curl_easy_escape(impl_->curl, config.api_key.c_str(), 0);
 		if (!escaped) {
@@ -140,10 +160,6 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 		const std::size_t end = fragment == std::string::npos ? url.size() : fragment;
 		const char separator = url.substr(0, end).contains('?') ? '&' : '?';
 		url.insert(end, std::string(1, separator) + "apikey=" + encoded.get());
-	}
-	if (url.contains('\0') || invalid_header(config.user_agent) || invalid_header(config.api_key) ||
-		config.timeout < std::chrono::seconds::zero()) {
-		return std::unexpected(Error::invalid_request("Invalid URL, header, or timeout"));
 	}
 	using Headers = std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>;
 	const std::string accept = "Accept: application/json";
@@ -158,10 +174,11 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 		std::min(config.timeout.count(),
 				 static_cast<std::chrono::seconds::rep>(std::numeric_limits<long>::max())));
 	const long verify = config.verify_ssl ? 1L : 0L;
+	const char* redir_protocols = is_https_url(url) ? "https" : "http,https";
 	const bool configured =
 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str()) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK &&
-		curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") == CURLE_OK &&
+		curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, redir_protocols) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &write_callback) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &header_callback) == CURLE_OK &&

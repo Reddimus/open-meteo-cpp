@@ -27,7 +27,7 @@ struct HttpResponse {
 /// HTTP client configuration
 struct HttpClientConfig {
 	std::string base_url{"https://api.open-meteo.com"};
-	std::string user_agent{"open-meteo-cpp/0.5.0"};
+	std::string user_agent{"open-meteo-cpp/0.5.1"};
 	/// Optional key for Open-Meteo commercial API
 	std::string api_key{}; // NOLINT(readability-redundant-member-init)
 	std::chrono::seconds timeout{30};

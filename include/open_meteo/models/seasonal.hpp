@@ -13,7 +13,10 @@
 
 namespace open_meteo {
 
-/// Seasonal forecast response extends WeatherResponse with additional timeseries blocks
+/// Seasonal forecast response extends WeatherResponse with additional timeseries blocks.
+///
+/// Open-Meteo's Seasonal Forecast API returns 6-hourly series in inherited `hourly` /
+/// `hourly_units`; `six_hourly` / `six_hourly_units` remain for legacy or custom payloads.
 struct SeasonalResponse : WeatherResponse {
 	std::optional<TimeseriesData> six_hourly;
 	std::optional<TimeseriesData> weekly;

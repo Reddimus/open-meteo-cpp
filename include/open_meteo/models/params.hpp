@@ -211,15 +211,21 @@ struct ClimateParams : CoordinateParams, UnitParams {
 
 // ===== Seasonal =====
 
-/// Parameters for the Seasonal Forecast API (seasonal-api.open-meteo.com/v1/seasonal)
+/// Parameters for the Seasonal Forecast API (seasonal-api.open-meteo.com/v1/seasonal).
+///
+/// Open-Meteo's Seasonal Forecast API exposes 6-hourly variables via the `hourly`
+/// query parameter (returned in `SeasonalResponse::hourly`). `six_hourly` is
+/// preserved as a compatibility alias and also serializes to `hourly=`.
 struct SeasonalParams : CoordinateParams, UnitParams, TemporalParams {
-	std::optional<std::vector<std::string>> six_hourly;
+	std::optional<std::vector<std::string>> six_hourly; ///< Compatibility alias for `hourly`
 	std::optional<std::vector<std::string>> daily;
 	std::optional<std::vector<std::string>> weekly;
 	std::optional<std::vector<std::string>> monthly;
 	std::optional<std::vector<std::string>> models;
 	std::optional<int> forecast_days;
 	std::optional<int> past_days;
+	/// 6-hourly variables (wire: `hourly`)
+	std::optional<std::vector<std::string>> hourly{}; // NOLINT(readability-redundant-member-init)
 
 	[[nodiscard]] std::string build_query_string() const;
 };

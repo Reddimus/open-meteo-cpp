@@ -149,7 +149,7 @@ sequenceDiagram
 | 6 | [Marine](https://open-meteo.com/en/docs/marine-weather-api) | `get_marine()` | `get_marine_batch()` | `marine-api.open-meteo.com`, `models`, `length_unit`, wave/swell/current variables |
 | 7 | [Air Quality](https://open-meteo.com/en/docs/air-quality-api) | `get_air_quality()` | `get_air_quality_batch()` | `domains` (`auto`/`cams_europe`/`cams_global`), pollen, PM2.5/PM10, US/EU AQI |
 | 8 | [Climate](https://open-meteo.com/en/docs/climate-api) | `get_climate()` | `get_climate_batch()` | CMIP6 `models`, `daily`, `disable_bias_correction`, `timeformat` |
-| 9 | [Seasonal Forecast](https://open-meteo.com/en/docs/seasonal-forecast-api) | `get_seasonal()` | `get_seasonal_batch()` | `six_hourly`, `daily`, `weekly`, `monthly`, `models`, `forecast_days` |
+| 9 | [Seasonal Forecast](https://open-meteo.com/en/docs/seasonal-forecast-api) | `get_seasonal()` | `get_seasonal_batch()` | `hourly` (6-hourly), `daily`, `weekly`, `monthly`, `models`, `forecast_days` |
 | 10 | [Flood](https://open-meteo.com/en/docs/flood-api) | `get_flood()` | `get_flood_batch()` | GloFAS `models`, `ensemble`, `daily`, `forecast_days`, `past_days` |
 | 11 | [Elevation](https://open-meteo.com/en/docs/elevation-api) | `get_elevation()` | `get_elevation()` (`latitudes`/`longitudes`) | Single or comma-separated coordinate arrays |
 | 12 | [Geocoding](https://open-meteo.com/en/docs/geocoding-api) | `get_geocoding()` | — | `name`, `count`, `language`, `country_code` (`countryCode`), `format` |
@@ -207,7 +207,7 @@ Tests, examples, and LTO default to `OFF` when embedded as a subproject. Release
 include(FetchContent)
 FetchContent_Declare(open_meteo_cpp
     GIT_REPOSITORY https://github.com/Reddimus/open-meteo-cpp.git
-    GIT_TAG v0.5.0
+    GIT_TAG v0.5.1
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(open_meteo_cpp)
@@ -218,7 +218,7 @@ target_link_libraries(your_app PRIVATE open_meteo::open_meteo)
 ### Installed CMake Package
 
 ```cmake
-find_package(open_meteo 0.5.0 CONFIG REQUIRED)
+find_package(open_meteo 0.5.1 CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE open_meteo::open_meteo)
 ```
 

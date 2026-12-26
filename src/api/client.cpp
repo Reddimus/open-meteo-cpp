@@ -3,9 +3,11 @@
 
 #include "open_meteo/client.hpp"
 
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -30,6 +32,65 @@ std::string_view extract_url_path(std::string_view full_url) {
 	}
 	const std::size_t path_start = full_url.find('/', scheme_end + 3);
 	return path_start == std::string_view::npos ? std::string_view{} : full_url.substr(path_start);
+}
+
+Result<void> validate_coord_pair(double lat, double lon) {
+	if (!std::isfinite(lat) || lat < -90.0 || lat > 90.0) {
+		return std::unexpected(Error::invalid_request("Latitude must be finite and in [-90, 90]"));
+	}
+	if (!std::isfinite(lon) || lon < -180.0 || lon > 180.0) {
+		return std::unexpected(
+			Error::invalid_request("Longitude must be finite and in [-180, 180]"));
+	}
+	return {};
+}
+
+Result<void> validate_coordinates(const CoordinateParams& coords, bool allow_multi) {
+	if (coords.latitudes.empty() && coords.longitudes.empty()) {
+		return validate_coord_pair(coords.latitude, coords.longitude);
+	}
+	if (coords.latitudes.size() != coords.longitudes.size()) {
+		return std::unexpected(
+			Error::invalid_request("latitudes and longitudes must have the same number of items"));
+	}
+	if (!allow_multi && coords.latitudes.size() > 1) {
+		return std::unexpected(
+			Error::invalid_request("Multiple coordinates require the *_batch() method"));
+	}
+	for (std::size_t i = 0; i < coords.latitudes.size(); ++i) {
+		const Result<void> ok = validate_coord_pair(coords.latitudes[i], coords.longitudes[i]);
+		if (!ok) {
+			return ok;
+		}
+	}
+	return {};
+}
+
+Result<void> validate_optional_finite(const std::optional<double>& value, const char* name) {
+	if (value && !std::isfinite(*value)) {
+		return std::unexpected(Error::invalid_request(std::string(name) + " must be finite"));
+	}
+	return {};
+}
+
+template <typename Params>
+Result<void> validate_params([[maybe_unused]] const Params& params,
+							 [[maybe_unused]] bool allow_multi) {
+	if constexpr (std::is_base_of_v<CoordinateParams, Params>) {
+		if (const Result<void> ok = validate_coordinates(params, allow_multi); !ok) {
+			return ok;
+		}
+	}
+	if constexpr (std::is_base_of_v<ForecastFields, Params> ||
+				  std::is_same_v<Params, HistoricalParams>) {
+		if (const Result<void> ok = validate_optional_finite(params.tilt, "tilt"); !ok) {
+			return ok;
+		}
+		if (const Result<void> ok = validate_optional_finite(params.azimuth, "azimuth"); !ok) {
+			return ok;
+		}
+	}
+	return {};
 }
 
 } // namespace
@@ -81,6 +142,12 @@ struct OpenMeteoClient::Impl {
 	template <typename Response, typename Params, typename ParseFn>
 	[[nodiscard]] Result<Response> fetch(std::string_view base_url, const Params& params,
 										 ParseFn&& parse) {
+		constexpr bool kAllowMulti = std::is_same_v<Params, ElevationParams> ||
+									 std::is_same_v<Response, std::vector<WeatherResponse>> ||
+									 std::is_same_v<Response, std::vector<SeasonalResponse>>;
+		if (const Result<void> valid = validate_params(params, kAllowMulti); !valid) {
+			return std::unexpected(valid.error());
+		}
 		const std::string full_url = resolve(base_url) + params.build_query_string();
 		Result<std::string> body = body_or_error(perform_get(full_url));
 		if (!body) {

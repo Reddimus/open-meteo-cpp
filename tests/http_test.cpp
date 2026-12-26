@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <gtest/gtest.h>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -300,6 +301,29 @@ TEST(HttpClient, RelativeQueriesMayContainUrls) {
 	EXPECT_EQ(server.last().target, "/v1/weather?reference=https://example.com");
 }
 
+TEST(HttpClient, DiscardsRedirectResponseBodyAcrossHops) {
+	LoopbackServer server(std::vector<std::string>{
+		http_response(302, "<html><body>302 Found</body></html>", "Location: /v1/final\r\n"),
+		http_response(200, R"({"latitude":40.71,"longitude":-74.0})"),
+	});
+	open_meteo::HttpClient client({.base_url = server.base_url()});
+	const open_meteo::Result<open_meteo::HttpResponse> result = client.get("/redirect");
+	ASSERT_TRUE(result.has_value()) << (result ? "" : result.error().message);
+	EXPECT_EQ(result->status_code, 200);
+	EXPECT_EQ(result->body, R"({"latitude":40.71,"longitude":-74.0})");
+	EXPECT_EQ(server.request_count(), 2U);
+}
+
+TEST(HttpClient, RejectsControlCharsInUrlBeforeNetworkCall) {
+	LoopbackServer server(http_response(200, "{}"));
+	open_meteo::HttpClient client({.base_url = server.base_url(), .api_key = "good"});
+	const open_meteo::Result<open_meteo::HttpResponse> crlf =
+		client.get("/weather\r\nX-Injected: 1");
+	ASSERT_FALSE(crlf.has_value());
+	EXPECT_EQ(crlf.error().code, open_meteo::ErrorCode::InvalidRequest);
+	EXPECT_EQ(server.request_count(), 0U);
+}
+
 TEST(OpenMeteoClientEndToEnd, ResolvesMarineAndCustomerEndpointsWithoutDoublePrefix) {
 	EXPECT_EQ(open_meteo::url::kMarine, "https://marine-api.open-meteo.com/v1/marine");
 
@@ -383,6 +407,79 @@ TEST(OpenMeteoClientEndToEnd, BatchForecastDecodesMultiCoordinateJsonArray) {
 	EXPECT_DOUBLE_EQ((*res)[1].current->values.at("temperature_2m").front(), 3.5);
 	EXPECT_NE(server.last().target.find("/v1/forecast?latitude=40.71,52.52&longitude=-74,13.41"),
 			  std::string::npos);
+}
+
+TEST(OpenMeteoClientEndToEnd, RejectsInvalidParamsWithoutNetworkCallOrTokenBurn) {
+	LoopbackServer server(http_response(200, R"({"latitude":40.71,"longitude":-74.0})"));
+	open_meteo::OpenMeteoClient::Config cfg;
+	cfg.base_url_override = server.origin_url();
+	cfg.rate_limit = {.max_tokens = 1,
+					  .refill_interval = std::chrono::hours{1},
+					  .initial_tokens = 1,
+					  .max_wait = std::chrono::milliseconds::zero()};
+	open_meteo::OpenMeteoClient client(cfg);
+
+	open_meteo::ForecastParams nan_lat;
+	nan_lat.latitude = std::numeric_limits<double>::quiet_NaN();
+	nan_lat.longitude = -74.0;
+	const open_meteo::Result<open_meteo::ForecastResponse> r1 = client.get_forecast(nan_lat);
+	ASSERT_FALSE(r1.has_value());
+	EXPECT_EQ(r1.error().code, open_meteo::ErrorCode::InvalidRequest);
+
+	open_meteo::ForecastParams oob_lon;
+	oob_lon.latitude = 40.71;
+	oob_lon.longitude = 181.0;
+	const open_meteo::Result<open_meteo::ForecastResponse> r2 = client.get_forecast(oob_lon);
+	ASSERT_FALSE(r2.has_value());
+	EXPECT_EQ(r2.error().code, open_meteo::ErrorCode::InvalidRequest);
+
+	open_meteo::ForecastParams mismatch;
+	mismatch.latitudes = {40.71, 52.52};
+	mismatch.longitudes = {-74.0};
+	const open_meteo::Result<std::vector<open_meteo::ForecastResponse>> r3 =
+		client.get_forecast_batch(mismatch);
+	ASSERT_FALSE(r3.has_value());
+	EXPECT_EQ(r3.error().code, open_meteo::ErrorCode::InvalidRequest);
+
+	open_meteo::ForecastParams multi_to_single;
+	multi_to_single.latitudes = {40.71, 52.52};
+	multi_to_single.longitudes = {-74.0, 13.41};
+	const open_meteo::Result<open_meteo::ForecastResponse> r4 =
+		client.get_forecast(multi_to_single);
+	ASSERT_FALSE(r4.has_value());
+	EXPECT_EQ(r4.error().code, open_meteo::ErrorCode::InvalidRequest);
+
+	open_meteo::ForecastParams inf_tilt;
+	inf_tilt.latitude = 40.71;
+	inf_tilt.longitude = -74.0;
+	inf_tilt.tilt = std::numeric_limits<double>::infinity();
+	const open_meteo::Result<open_meteo::ForecastResponse> r5 = client.get_forecast(inf_tilt);
+	ASSERT_FALSE(r5.has_value());
+	EXPECT_EQ(r5.error().code, open_meteo::ErrorCode::InvalidRequest);
+
+	// None of the invalid requests hit the server or burned the single token.
+	EXPECT_EQ(server.request_count(), 0U);
+	open_meteo::ForecastParams valid;
+	valid.latitude = 40.71;
+	valid.longitude = -74.0;
+	const open_meteo::Result<open_meteo::ForecastResponse> ok = client.get_forecast(valid);
+	ASSERT_TRUE(ok.has_value()) << (ok ? "" : ok.error().message);
+	EXPECT_EQ(server.request_count(), 1U);
+}
+
+TEST(OpenMeteoClientEndToEnd, ElevationAllowsMultiCoordinateRequests) {
+	LoopbackServer server(http_response(200, R"({"elevation":[32.0,38.0]})"));
+	open_meteo::OpenMeteoClient::Config cfg;
+	cfg.base_url_override = server.origin_url();
+	open_meteo::OpenMeteoClient client(cfg);
+
+	open_meteo::ElevationParams params;
+	params.latitudes = {40.71, 52.52};
+	params.longitudes = {-74.0, 13.41};
+	const open_meteo::Result<open_meteo::ElevationResponse> res = client.get_elevation(params);
+	ASSERT_TRUE(res.has_value()) << (res ? "" : res.error().message);
+	ASSERT_EQ(res->elevation.size(), 2U);
+	EXPECT_DOUBLE_EQ(res->elevation[1], 38.0);
 }
 
 } // namespace

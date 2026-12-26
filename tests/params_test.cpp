@@ -162,11 +162,55 @@ TEST(ForecastParamsTest, PreservesHighPrecisionCoordinatesWithoutSixDigitTruncat
 	EXPECT_NE(single.find("longitude=-122.419416"), std::string::npos);
 
 	ForecastParams multi;
-	multi.latitudes = {52.520008, 139.650311};
-	multi.longitudes = {-122.419416, 35.676192};
+	multi.latitudes = {52.520008, 35.676192};
+	multi.longitudes = {-122.419416, 139.650311};
 	const std::string batch = multi.build_query_string();
-	EXPECT_NE(batch.find("latitude=52.520008,139.650311"), std::string::npos);
-	EXPECT_NE(batch.find("longitude=-122.419416,35.676192"), std::string::npos);
+	EXPECT_NE(batch.find("latitude=52.520008,35.676192"), std::string::npos);
+	EXPECT_NE(batch.find("longitude=-122.419416,139.650311"), std::string::npos);
+}
+
+TEST(EndpointParamsTest, SeasonalParamsSerializesHourlyAndSixHourlyAlias) {
+	SeasonalParams via_hourly;
+	via_hourly.latitude = 40.71;
+	via_hourly.longitude = -74.0;
+	via_hourly.hourly = std::vector<std::string>{"temperature_2m"};
+	const std::string hourly_q = via_hourly.build_query_string();
+	EXPECT_NE(hourly_q.find("hourly=temperature_2m"), std::string::npos);
+	EXPECT_EQ(hourly_q.find("six_hourly="), std::string::npos);
+
+	SeasonalParams via_alias;
+	via_alias.latitude = 40.71;
+	via_alias.longitude = -74.0;
+	via_alias.six_hourly = std::vector<std::string>{"temperature_2m", "precipitation"};
+	const std::string alias_q = via_alias.build_query_string();
+	EXPECT_NE(alias_q.find("hourly=temperature_2m,precipitation"), std::string::npos);
+	EXPECT_EQ(alias_q.find("six_hourly="), std::string::npos);
+
+	SeasonalParams combined;
+	combined.latitude = 40.71;
+	combined.longitude = -74.0;
+	combined.hourly = std::vector<std::string>{"temperature_2m"};
+	combined.six_hourly = std::vector<std::string>{"precipitation"};
+	const std::string combined_q = combined.build_query_string();
+	EXPECT_NE(combined_q.find("hourly=temperature_2m,precipitation"), std::string::npos);
+	EXPECT_EQ(combined_q.find("six_hourly="), std::string::npos);
+
+	// Preserve v0.5.0 positional aggregate-initialization layout (`daily` follows `six_hourly`).
+	SeasonalParams positional{{},
+							  {},
+							  {},
+							  std::nullopt,
+							  std::vector<std::string>{"temperature_2m_max"},
+							  std::nullopt,
+							  std::nullopt,
+							  std::nullopt,
+							  std::nullopt,
+							  std::nullopt};
+	EXPECT_FALSE(positional.six_hourly.has_value());
+	EXPECT_FALSE(positional.hourly.has_value());
+	ASSERT_TRUE(positional.daily.has_value());
+	ASSERT_EQ(positional.daily->size(), 1U);
+	EXPECT_EQ(positional.daily->front(), "temperature_2m_max");
 }
 
 } // namespace

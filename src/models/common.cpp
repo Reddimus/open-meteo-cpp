@@ -271,6 +271,43 @@ Result<glz::generic> parse_generic_json(std::string_view body) {
 	return root;
 }
 
+Result<void> check_api_error_fields(const glz::generic& error_val, const glz::generic* reason_val) {
+	if (!error_val.is_boolean() || !error_val.get<bool>()) {
+		return {};
+	}
+	std::string reason = "Open-Meteo API error";
+	if (reason_val != nullptr && reason_val->is_string() &&
+		!reason_val->get<std::string>().empty()) {
+		reason = reason_val->get<std::string>();
+	}
+	return std::unexpected(Error{ErrorCode::InvalidRequest, reason, 0, reason});
+}
+
+Result<void> check_api_error(const glz::generic& root) {
+	if (!root.is_object()) {
+		return {};
+	}
+	const glz::generic::object_t& obj = root.get_object();
+	const glz::generic::object_t::const_iterator err_it = obj.find("error");
+	if (err_it == obj.end()) {
+		return {};
+	}
+	const glz::generic::object_t::const_iterator reason_it = obj.find("reason");
+	return check_api_error_fields(err_it->second,
+								  reason_it != obj.end() ? &reason_it->second : nullptr);
+}
+
+Result<void> check_escaped_api_error(std::string_view body) {
+	if (body.find("\\u") == std::string_view::npos) {
+		return {};
+	}
+	Result<glz::generic> root = parse_generic_json(body);
+	if (!root) {
+		return {};
+	}
+	return check_api_error(*root);
+}
+
 void populate_location(const glz::generic& root, Location& loc) {
 	populate_location_from_generic(root, loc);
 }

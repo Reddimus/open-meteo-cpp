@@ -27,7 +27,7 @@
   </defs>
 
   <rect class="bg" x="0" y="0" width="920" height="430" rx="14"/>
-  <text class="h1" x="28" y="36">open-meteo-cpp v0.5.0 — Layered Architecture &amp; Token-Bucket Flow</text>
+  <text class="h1" x="28" y="36">open-meteo-cpp v0.5.1 — Layered Architecture &amp; Token-Bucket Flow</text>
 
   <!-- Left Panel: Layered Target Graph -->
   <rect class="panel" x="24" y="54" width="430" height="352"/>
