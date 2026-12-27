@@ -19,6 +19,11 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Added client-side validation in `OpenMeteoClient` for coordinate finiteness and bounds (`[-90, 90]` / `[-180, 180]`), matching `latitudes`/`longitudes` lengths, finite `tilt`/`azimuth`, and single-vs-batch method usage prior to acquiring rate-limit tokens or opening HTTP connections.
 - Rejected Open-Meteo `{"error": true, "reason": "..."}` JSON error envelopes in response deserializers instead of silently returning empty zero-initialized structs.
 
+### Documentation
+
+- Add separate build and test instructions for native Windows 11 x64 and
+  Ubuntu 24.04 or 26.04 on WSL 2 in `CONTRIBUTING.md`.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
