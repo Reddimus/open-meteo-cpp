@@ -1,8 +1,8 @@
 class OpenMeteoCpp < Formula
   desc "C++23 SDK for the Open-Meteo weather API"
   homepage "https://github.com/Reddimus/open-meteo-cpp"
-  url "https://github.com/Reddimus/open-meteo-cpp/archive/refs/tags/v0.5.0.tar.gz"
-  sha256 "321b90812bc93da91a1cd96709d6a418ffcbf4e89d287271f816e0a6ec5ef3aa"
+  url "https://github.com/Reddimus/open-meteo-cpp/archive/refs/tags/v0.5.1.tar.gz"
+  sha256 "6200f6b75864cc47e47a67f267814faca9900ba4a3171908a6fe898a20cda606"
   license "MIT"
   head "https://github.com/Reddimus/open-meteo-cpp.git", branch: "main"
 
