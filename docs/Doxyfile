@@ -1,5 +1,5 @@
 PROJECT_NAME           = "open-meteo-cpp"
-PROJECT_NUMBER         = 0.5.0
+PROJECT_NUMBER         = 0.5.1
 PROJECT_BRIEF          = "C++23 SDK for the Open-Meteo weather API"
 OUTPUT_DIRECTORY       = build-docs
 CREATE_SUBDIRS         = NO

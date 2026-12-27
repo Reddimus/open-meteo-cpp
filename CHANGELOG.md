@@ -6,6 +6,24 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
+### Fixed
+
+- Keep only the final response body and share one timeout and decompressed
+  byte limit across redirects. Once a request uses HTTPS it stays on HTTPS.
+- Treat blocked redirects and malformed URLs as non-retryable. A single
+  coordinate pair can use a scalar on one axis and a one-item list on the other.
+- Require an explicit `http://` or `https://` scheme and validate URLs, headers, and API keys before encoding so malformed requests fail with `ErrorCode::InvalidRequest` before retries.
+- Fixed `SeasonalParams` 6-hourly serialization to emit Open-Meteo's live `hourly=` wire parameter (adding `SeasonalParams::hourly` while preserving `six_hourly` as a compatibility alias) so 6-hourly seasonal requests are no longer silently ignored upstream.
+- Added client-side validation in `OpenMeteoClient` for coordinate finiteness and bounds (`[-90, 90]` / `[-180, 180]`), matching `latitudes`/`longitudes` lengths, finite `tilt`/`azimuth`, and single-vs-batch method usage prior to acquiring rate-limit tokens or opening HTTP connections.
+- Rejected Open-Meteo `{"error": true, "reason": "..."}` JSON error envelopes in response deserializers instead of silently returning empty zero-initialized structs.
+
+### Documentation
+
+- Add separate build and test instructions for native Windows 11 x64 and
+  Ubuntu 24.04 or 26.04 on WSL 2 in `CONTRIBUTING.md`.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
@@ -229,7 +247,8 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Built-in rate limiting + retry with exponential backoff
 - Mermaid architecture diagrams + citations in README
 
-[Unreleased]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Reddimus/open-meteo-cpp/compare/v0.2.0...v0.3.0

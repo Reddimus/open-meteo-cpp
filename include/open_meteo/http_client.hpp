@@ -27,12 +27,12 @@ struct HttpResponse {
 /// HTTP client configuration
 struct HttpClientConfig {
 	std::string base_url{"https://api.open-meteo.com"};
-	std::string user_agent{"open-meteo-cpp/0.5.0"};
+	std::string user_agent{"open-meteo-cpp/0.5.1"};
 	/// Optional key for Open-Meteo commercial API
 	std::string api_key{}; // NOLINT(readability-redundant-member-init)
 	std::chrono::seconds timeout{30};
 	bool verify_ssl{true};
-	/// Maximum decompressed body size; 0 disables the limit.
+	/// Total decompressed body bytes across all hops. Zero disables the limit.
 	std::size_t max_response_bytes{64 * 1024 * 1024};
 };
 

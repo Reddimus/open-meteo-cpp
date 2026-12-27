@@ -24,7 +24,7 @@ namespace {
 
 void print_usage() {
 	std::cout
-		<< "open-meteo-fetch (open-meteo-cpp 0.5.0)\n"
+		<< "open-meteo-fetch (open-meteo-cpp 0.5.1)\n"
 		<< "Usage:\n"
 		<< "  open-meteo-fetch forecast [lat lon] [--fahrenheit] [--unixtime]\n"
 		<< "  open-meteo-fetch batch <lat1,lat2> <lon1,lon2>\n"

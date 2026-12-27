@@ -26,6 +26,35 @@ namespace open_meteo::detail {
 /// Parse raw JSON text into a glz::generic tree with strict trailing validation.
 [[nodiscard]] Result<glz::generic> parse_generic_json(std::string_view body);
 
+/// Return InvalidRequest when `error` is boolean `true` with optional string `reason`.
+[[nodiscard]] Result<void> check_api_error_fields(const glz::generic& error_val,
+												  const glz::generic* reason_val);
+
+/// Return InvalidRequest when `root` is an Open-Meteo `{"error": true, "reason": ...}` envelope.
+[[nodiscard]] Result<void> check_api_error(const glz::generic& root);
+
+/// Fallback error-envelope check for reflected decoders when JSON key escapes (`\u`) are present.
+[[nodiscard]] Result<void> check_escaped_api_error(std::string_view body);
+
+/// Decode a Glaze-reflected envelope, rejecting Open-Meteo error envelopes (including hybrid and
+/// Unicode-escaped key forms) before committing `out`.
+template <typename Envelope, typename T, typename ExtractFn>
+[[nodiscard]] Result<void> read_reflected_response(std::string_view body, T& out,
+												   ExtractFn&& extract) {
+	Envelope env{};
+	if (const Result<void> res = read_json_value(body, env); !res) {
+		return res;
+	}
+	if (const Result<void> api_err = check_api_error_fields(env.error, &env.reason); !api_err) {
+		return api_err;
+	}
+	if (const Result<void> esc_err = check_escaped_api_error(body); !esc_err) {
+		return esc_err;
+	}
+	out = extract(std::move(env));
+	return {};
+}
+
 /// Populate a Location's scalar fields from a glz::generic root object.
 void populate_location(const glz::generic& root, Location& loc);
 
@@ -51,6 +80,9 @@ template <typename T, typename PopulateFn>
 	if (!root->is_object()) {
 		return std::unexpected(Error::parse("Expected a JSON object"));
 	}
+	if (const Result<void> api_err = check_api_error(*root); !api_err) {
+		return api_err;
+	}
 	T parsed{};
 	populate(*root, parsed);
 	out = std::move(parsed);
@@ -67,6 +99,9 @@ template <typename T, typename PopulateFn>
 	}
 	std::vector<T> parsed;
 	if (root->is_object()) {
+		if (const Result<void> api_err = check_api_error(*root); !api_err) {
+			return api_err;
+		}
 		T item{};
 		populate(*root, item);
 		parsed.push_back(std::move(item));
@@ -76,6 +111,9 @@ template <typename T, typename PopulateFn>
 		for (const glz::generic& elem : arr) {
 			if (!elem.is_object()) {
 				return std::unexpected(Error::parse("Expected JSON object in response array"));
+			}
+			if (const Result<void> api_err = check_api_error(elem); !api_err) {
+				return api_err;
 			}
 			T item{};
 			populate(elem, item);

@@ -149,7 +149,7 @@ sequenceDiagram
 | 6 | [Marine](https://open-meteo.com/en/docs/marine-weather-api) | `get_marine()` | `get_marine_batch()` | `marine-api.open-meteo.com`, `models`, `length_unit`, wave/swell/current variables |
 | 7 | [Air Quality](https://open-meteo.com/en/docs/air-quality-api) | `get_air_quality()` | `get_air_quality_batch()` | `domains` (`auto`/`cams_europe`/`cams_global`), pollen, PM2.5/PM10, US/EU AQI |
 | 8 | [Climate](https://open-meteo.com/en/docs/climate-api) | `get_climate()` | `get_climate_batch()` | CMIP6 `models`, `daily`, `disable_bias_correction`, `timeformat` |
-| 9 | [Seasonal Forecast](https://open-meteo.com/en/docs/seasonal-forecast-api) | `get_seasonal()` | `get_seasonal_batch()` | `six_hourly`, `daily`, `weekly`, `monthly`, `models`, `forecast_days` |
+| 9 | [Seasonal Forecast](https://open-meteo.com/en/docs/seasonal-forecast-api) | `get_seasonal()` | `get_seasonal_batch()` | `hourly` (6-hourly), `daily`, `weekly`, `monthly`, `models`, `forecast_days` |
 | 10 | [Flood](https://open-meteo.com/en/docs/flood-api) | `get_flood()` | `get_flood_batch()` | GloFAS `models`, `ensemble`, `daily`, `forecast_days`, `past_days` |
 | 11 | [Elevation](https://open-meteo.com/en/docs/elevation-api) | `get_elevation()` | `get_elevation()` (`latitudes`/`longitudes`) | Single or comma-separated coordinate arrays |
 | 12 | [Geocoding](https://open-meteo.com/en/docs/geocoding-api) | `get_geocoding()` | — | `name`, `count`, `language`, `country_code` (`countryCode`), `format` |
@@ -165,11 +165,13 @@ For the Previous Runs API, `PreviousRunsParams` serializes `models` as `models=`
 | C++ Standard | C++23 |
 | GCC | 13+ (tested through GCC 14/15) |
 | Clang | 18+ with libc++ / 19+ with libstdc++ / AppleClang 16+ |
-| MSVC | Visual Studio 2022 17.8+ (MSVC 19.38+) |
+| MSVC | Visual Studio 2022 17.14+ (MSVC 19.44+) |
 | CMake | 3.31+ |
 | libcurl | 7.85+ (thread-safe build) |
 
 ## Building & Options
+
+[Build and test from source on Windows 11 or Ubuntu under WSL 2](CONTRIBUTING.md#windows-11-and-ubuntu-on-wsl).
 
 ```bash
 make build           # Release build

@@ -139,7 +139,8 @@ TEST(GlazeDeserializerTest, NormalizesSingleObjectInBatchDeserializerAndRejectsN
 	Result<void> bad_elem = deserialize_weather_responses(R"([{"latitude":1.0}, 42])", batch);
 	EXPECT_FALSE(bad_elem.has_value());
 	// Strong guarantee: previous valid `batch` untouched on failure.
-	EXPECT_EQ(batch.size(), 1U);
+	ASSERT_EQ(batch.size(), 1U);
+	EXPECT_DOUBLE_EQ(batch.front().latitude, 12.5);
 }
 
 TEST(GlazeDeserializerTest, ParsesElevationArray) {
@@ -287,6 +288,104 @@ TEST(GlazeDeserializerTest, RejectsInvalidJson) {
 	ForecastResponse resp;
 	Result<void> r = deserialize_weather_response(body, resp);
 	EXPECT_FALSE(r.has_value());
+}
+
+TEST(GlazeDeserializerTest, RejectsApiErrorEnvelopesWithoutMutatingOutputs) {
+	const std::string body = R"({"error": true, "reason": "Daily API request limit exceeded"})";
+
+	WeatherResponse weather;
+	weather.latitude = 40.71;
+	const Result<void> w = deserialize_weather_response(body, weather);
+	ASSERT_FALSE(w.has_value());
+	EXPECT_EQ(w.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(w.error().detail, "Daily API request limit exceeded");
+	EXPECT_DOUBLE_EQ(weather.latitude, 40.71);
+
+	std::vector<WeatherResponse> batch(1);
+	batch[0].latitude = 52.52;
+	const Result<void> wb = deserialize_weather_responses(body, batch);
+	ASSERT_FALSE(wb.has_value());
+	EXPECT_EQ(wb.error().code, ErrorCode::InvalidRequest);
+	ASSERT_EQ(batch.size(), 1U);
+	EXPECT_DOUBLE_EQ(batch.front().latitude, 52.52);
+
+	SeasonalResponse seasonal;
+	seasonal.latitude = 12.0;
+	const Result<void> s = deserialize_seasonal_response(body, seasonal);
+	ASSERT_FALSE(s.has_value());
+	EXPECT_EQ(s.error().code, ErrorCode::InvalidRequest);
+	EXPECT_DOUBLE_EQ(seasonal.latitude, 12.0);
+
+	ElevationResponse elev;
+	elev.elevation = {32.0};
+	const Result<void> e = deserialize_elevation_response(body, elev);
+	ASSERT_FALSE(e.has_value());
+	EXPECT_EQ(e.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(e.error().detail, "Daily API request limit exceeded");
+	ASSERT_EQ(elev.elevation.size(), 1U);
+
+	GeocodingResponse geo;
+	geo.generationtime_ms = 1.5;
+	const Result<void> g = deserialize_geocoding_response(body, geo);
+	ASSERT_FALSE(g.has_value());
+	EXPECT_EQ(g.error().code, ErrorCode::InvalidRequest);
+	EXPECT_DOUBLE_EQ(geo.generationtime_ms, 1.5);
+
+	// Empty geocoding search result without error key still succeeds.
+	GeocodingResponse empty_geo;
+	const Result<void> ok_empty =
+		deserialize_geocoding_response(R"({"generationtime_ms": 0.17})", empty_geo);
+	ASSERT_TRUE(ok_empty.has_value());
+	EXPECT_TRUE(empty_geo.results.empty());
+
+	// Hybrid payload containing both `"error": true` and non-empty data must still be rejected.
+	ElevationResponse hybrid_elev;
+	hybrid_elev.elevation = {99.0};
+	const Result<void> he = deserialize_elevation_response(
+		R"({"error":true,"reason":"failed","elevation":[32.0]})", hybrid_elev);
+	ASSERT_FALSE(he.has_value());
+	EXPECT_EQ(he.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(he.error().detail, "failed");
+	ASSERT_EQ(hybrid_elev.elevation.size(), 1U);
+	EXPECT_DOUBLE_EQ(hybrid_elev.elevation.front(), 99.0);
+
+	GeocodingResponse hybrid_geo;
+	hybrid_geo.generationtime_ms = 2.5;
+	const Result<void> hg = deserialize_geocoding_response(
+		R"({"error":true,"reason":"quota","results":[
+			{"id":1,"name":"X","latitude":0,"longitude":0}]})",
+		hybrid_geo);
+	ASSERT_FALSE(hg.has_value());
+	EXPECT_EQ(hg.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(hg.error().detail, "quota");
+	EXPECT_DOUBLE_EQ(hybrid_geo.generationtime_ms, 2.5);
+
+	// Unicode-escaped `"error"` key must also be rejected across generic and reflected decoders.
+	const std::string escaped = R"({"err\u006fr":true,"reason":"bad","elevation":[32.0]})";
+	WeatherResponse esc_weather;
+	esc_weather.latitude = 10.0;
+	const Result<void> ew = deserialize_weather_response(escaped, esc_weather);
+	ASSERT_FALSE(ew.has_value());
+	EXPECT_EQ(ew.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(ew.error().detail, "bad");
+	EXPECT_DOUBLE_EQ(esc_weather.latitude, 10.0);
+
+	ElevationResponse esc_elev;
+	esc_elev.elevation = {42.0};
+	const Result<void> ee = deserialize_elevation_response(escaped, esc_elev);
+	ASSERT_FALSE(ee.has_value());
+	EXPECT_EQ(ee.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(ee.error().detail, "bad");
+	ASSERT_EQ(esc_elev.elevation.size(), 1U);
+	EXPECT_DOUBLE_EQ(esc_elev.elevation.front(), 42.0);
+
+	GeocodingResponse esc_geo;
+	esc_geo.generationtime_ms = 3.5;
+	const Result<void> eg = deserialize_geocoding_response(escaped, esc_geo);
+	ASSERT_FALSE(eg.has_value());
+	EXPECT_EQ(eg.error().code, ErrorCode::InvalidRequest);
+	EXPECT_EQ(eg.error().detail, "bad");
+	EXPECT_DOUBLE_EQ(esc_geo.generationtime_ms, 3.5);
 }
 
 } // namespace

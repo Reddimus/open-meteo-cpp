@@ -229,7 +229,15 @@ std::string ClimateParams::build_query_string() const {
 std::string SeasonalParams::build_query_string() const {
 	std::string query;
 	append_coordinates(query, *this);
-	append_opt_list(query, "six_hourly", six_hourly);
+	if (hourly && six_hourly) {
+		std::vector<std::string> combined = *hourly;
+		combined.insert(combined.end(), six_hourly->begin(), six_hourly->end());
+		append_list_param(query, "hourly", combined);
+	} else if (hourly) {
+		append_list_param(query, "hourly", *hourly);
+	} else {
+		append_opt_list(query, "hourly", six_hourly);
+	}
 	append_opt_list(query, "daily", daily);
 	append_opt_list(query, "weekly", weekly);
 	append_opt_list(query, "monthly", monthly);
