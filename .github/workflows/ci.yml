@@ -70,7 +70,10 @@ jobs:
         run: ctest --test-dir build-san --output-on-failure --no-tests=error --parallel "$(nproc)"
 
       - name: Consumer builds
-        env:
+        env: &consumer_env
+          # Keep mktemp isolation while hashing paths relative to the build tree.
+          TMPDIR: ${{ runner.temp }}
+          CCACHE_BASEDIR: ${{ runner.temp }}
           CMAKE_ARGS: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         run: make consumers
 
@@ -192,8 +195,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)"
 
       - name: Consumer builds
-        env:
-          CMAKE_ARGS: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        env: *consumer_env
         run: make consumers
 
   build-macos:
@@ -244,8 +246,7 @@ jobs:
           ctest --test-dir build-san --output-on-failure --no-tests=error --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Consumer builds
-        env:
-          CMAKE_ARGS: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        env: *consumer_env
         run: make consumers
 
   build-windows:
