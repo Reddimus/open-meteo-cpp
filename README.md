@@ -165,7 +165,7 @@ For the Previous Runs API, `PreviousRunsParams` serializes `models` as `models=`
 | C++ Standard | C++23 |
 | GCC | 13+ (tested through GCC 14/15) |
 | Clang | 18+ with libc++ / 19+ with libstdc++ / AppleClang 16+ |
-| MSVC | Visual Studio 2022 17.8+ (MSVC 19.38+) |
+| MSVC | Visual Studio 2022 17.14+ (MSVC 19.44+) |
 | CMake | 3.31+ |
 | libcurl | 7.85+ (thread-safe build) |
 
