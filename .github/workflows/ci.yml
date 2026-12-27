@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -26,9 +31,14 @@ jobs:
           make lint
           python3 tools/test_install_hooks.py
 
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: linux-release
+
       - name: Build Release + Benchmarks + CLI
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DOPEN_METEO_BUILD_TESTS=ON \
             -DOPEN_METEO_BUILD_EXAMPLES=ON \
             -DOPEN_METEO_BUILD_CLI=ON \
@@ -37,7 +47,7 @@ jobs:
           cmake --build build -j"$(nproc)"
 
       - name: Test Release
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)"
 
       - name: Benchmark dry-run
         run: ./build/benchmarks/open_meteo_benchmarks --benchmark_dry_run=true
@@ -56,13 +66,16 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: ctest --test-dir build-san --output-on-failure
+        run: ctest --test-dir build-san --output-on-failure --no-tests=error --parallel "$(nproc)"
 
       - name: Consumer builds
+        env:
+          CMAKE_ARGS: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         run: make consumers
 
   tsan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -85,10 +98,11 @@ jobs:
       - name: Test Debug (TSan)
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
-        run: ctest --test-dir build-tsan --output-on-failure
+        run: ctest --test-dir build-tsan --output-on-failure --no-tests=error --parallel "$(nproc)"
 
   clang-tidy:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -113,10 +127,12 @@ jobs:
 
       - name: Run clang-tidy
         run: |
-          clang-tidy-18 -p build-tidy --warnings-as-errors='*' $(find src -name '*.cpp' | sort)
+          find src -name '*.cpp' -print0 | \
+            xargs -0 -n 1 -P "$(nproc)" clang-tidy-18 -p build-tidy --warnings-as-errors='*'
 
   build-linux-clang19:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -148,6 +164,7 @@ jobs:
 
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -157,22 +174,30 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config libcurl4-openssl-dev
 
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: linux-arm64-release
+
       - name: Build Release
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DOPEN_METEO_BUILD_TESTS=ON \
             -DOPEN_METEO_BUILD_EXAMPLES=ON \
             -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
           cmake --build build -j"$(nproc)"
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)"
 
       - name: Consumer builds
+        env:
+          CMAKE_ARGS: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         run: make consumers
 
   build-macos:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -183,9 +208,14 @@ jobs:
       - name: Lint
         run: make lint
 
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: macos-release
+
       - name: Build Release + Benchmarks
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DOPEN_METEO_BUILD_TESTS=ON \
             -DOPEN_METEO_BUILD_EXAMPLES=ON \
             -DOPEN_METEO_BUILD_BENCHMARKS=ON \
@@ -193,7 +223,7 @@ jobs:
           cmake --build build -j"$(sysctl -n hw.ncpu)"
 
       - name: Test Release
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Benchmark dry-run
         run: ./build/benchmarks/open_meteo_benchmarks --benchmark_dry_run=true
@@ -210,15 +240,33 @@ jobs:
             -DOPEN_METEO_ENABLE_SANITIZERS=ON \
             -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
           cmake --build build-san -j"$(sysctl -n hw.ncpu)"
-          ctest --test-dir build-san --output-on-failure
+          ctest --test-dir build-san --output-on-failure --no-tests=error --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Consumer builds
+        env:
+          CMAKE_ARGS: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         run: make consumers
 
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\.vcpkg-cache,readwrite
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      # A new runner image may change the compiler ABI. Restore older packages
+      # as a fallback and let vcpkg validate each package before reuse.
+      - name: Read the runner image version
+        id: image
+        shell: pwsh
+        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.arch }}-windows-${{ steps.image.outputs.version }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ runner.arch }}-windows-
 
       - name: Bootstrap vcpkg at manifest baseline
         shell: pwsh
@@ -248,10 +296,11 @@ jobs:
 
       - name: Test
         shell: pwsh
-        run: ctest --test-dir build --output-on-failure -C Release
+        run: ctest --test-dir build --output-on-failure --no-tests=error -C Release --parallel 4
 
   markdown-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: DavidAnson/markdownlint-cli2-action@ded1f9488f68a970bc66ea5619e13e9b52e601cd # v23

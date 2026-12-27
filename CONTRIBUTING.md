@@ -31,7 +31,7 @@ cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
   "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
   -DVCPKG_TARGET_TRIPLET=x64-windows -DOPEN_METEO_BUILD_CLI=ON
 cmake --build build-windows --parallel 4
-ctest --test-dir build-windows --output-on-failure
+ctest --test-dir build-windows --output-on-failure --no-tests=error --parallel 4
 ```
 
 ### Ubuntu on WSL 2
@@ -51,7 +51,7 @@ if [ "$VERSION_ID" = "24.04" ]; then
 fi
 cmake -S . -B build-wsl -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPEN_METEO_BUILD_CLI=ON
 cmake --build build-wsl --parallel 4
-ctest --test-dir build-wsl --output-on-failure
+ctest --test-dir build-wsl --output-on-failure --no-tests=error --parallel 4
 ```
 
 ## Day-to-Day Dev Loop
@@ -81,7 +81,7 @@ cmake -B build-san -G Ninja -DCMAKE_BUILD_TYPE=Debug \
 cmake --build build-san -j
 ASAN_OPTIONS="detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1:halt_on_error=1" \
 UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
-  ctest --test-dir build-san --output-on-failure
+  ctest --test-dir build-san --output-on-failure --no-tests=error --parallel 4
 ```
 
 On Apple Silicon macOS, set `detect_leaks=0` in `ASAN_OPTIONS`.
@@ -93,7 +93,7 @@ cmake -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
   -DOPEN_METEO_ENABLE_THREAD_SANITIZER=ON -DOPEN_METEO_WARNINGS_AS_ERRORS=ON
 cmake --build build-tsan -j
 TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" \
-  ctest --test-dir build-tsan --output-on-failure
+  ctest --test-dir build-tsan --output-on-failure --no-tests=error --parallel 4
 ```
 
 ## Static Analysis (`clang-tidy`)

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Microbenchmark: parse a representative Open-Meteo forecast response 1k
-// times and report wall-clock. Used as a parse-throughput regression guard
-// with `ctest --timeout` and an absolute upper bound on us/op.
+// times. CTest bounds wall time separately from the throughput check.
 //
 // Historical baseline (recorded at migration time on x86_64-v3, GCC 13.3,
 // -O3 -DNDEBUG, payload=7.95KB, iters=1000):
@@ -20,10 +19,11 @@
 #include "open_meteo/models/common.hpp"
 #include "open_meteo/models/forecast.hpp"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -89,51 +89,56 @@ std::string make_payload() {
 
 } // namespace
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
 	const std::string payload = make_payload();
-	constexpr int kIterations = 1000;
+	// The Debug-only CTest argument can expand to an empty string in Release.
+	const bool timed = argc < 2 || std::string_view(argv[1]) != "--no-timing";
+	const int iterations = timed ? 1000 : 1;
 
 	// Warmup — let the allocator and CPU settle.
-	for (int i = 0; i < 50; ++i) {
+	for (int i = 0; timed && i < 50; ++i) {
 		open_meteo::WeatherResponse warm;
 		(void)open_meteo::deserialize_weather_response(payload, warm);
 	}
 
-	std::chrono::nanoseconds glaze_total{0};
+	// Use process time where available to exclude time waiting for a busy runner.
+	const std::clock_t start = std::clock();
 	std::size_t glaze_checksum = 0;
-	for (int i = 0; i < kIterations; ++i) {
+	for (int i = 0; i < iterations; ++i) {
 		open_meteo::WeatherResponse resp;
-		std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 		open_meteo::Result<void> r = open_meteo::deserialize_weather_response(payload, resp);
-		std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
 		if (!r) {
 			std::fprintf(stderr, "glaze parse failed: %s\n", r.error().message.c_str());
 			return 1;
 		}
-		glaze_total += (t1 - t0);
 		if (resp.hourly && !resp.hourly->time.empty()) {
 			glaze_checksum += resp.hourly->time.size();
 		}
 	}
+	const std::clock_t finish = std::clock();
 
-	if (glaze_checksum != static_cast<std::size_t>(168) * kIterations) {
+	if (glaze_checksum != static_cast<std::size_t>(168) * iterations) {
 		std::fprintf(stderr, "checksum mismatch: glaze=%zu (expected %d)\n", glaze_checksum,
-					 168 * kIterations);
+					 168 * iterations);
 		return 1;
 	}
 
-	const double glaze_ms = glaze_total.count() / 1e6;
-	const double us_per_op = (glaze_total.count() / 1e3) / kIterations;
-
-	std::printf("parse_benchmark: payload=%zuB iters=%d\n", payload.size(), kIterations);
+	std::printf("parse_benchmark: payload=%zuB iters=%d\n", payload.size(), iterations);
+	if (!timed) {
+		return 0;
+	}
+	constexpr std::clock_t kClockError = static_cast<std::clock_t>(-1);
+	if (start == kClockError || finish == kClockError || finish <= start) {
+		std::fprintf(stderr, "Could not measure parse time\n");
+		return 1;
+	}
+	const double glaze_ms = 1000.0 * static_cast<double>(finish - start) / CLOCKS_PER_SEC;
+	const double us_per_op = glaze_ms * 1000.0 / iterations;
 	std::printf("  glaze: %8.3f ms total  (%8.3f us/op)\n", glaze_ms, us_per_op);
 
-	// Regression guard: at migration time, Glaze parsed this payload at
-	// ~41 us/op on x86_64-v3. Set the cap at 200 us/op — the historical
-	// optimized baseline is ~41 us/op. This leaves a
-	// healthy slack window for slower CI runners and Debug builds.
+	// The optimized migration baseline was about 41 us/op on x86_64-v3.
 	constexpr double kMaxUsPerOp = 200.0;
-	if (argc == 1 && us_per_op > kMaxUsPerOp) {
+	if (us_per_op > kMaxUsPerOp) {
 		std::fprintf(stderr, "REGRESSION: %.3f us/op exceeds cap of %.0f us/op\n", us_per_op,
 					 kMaxUsPerOp);
 		return 1;

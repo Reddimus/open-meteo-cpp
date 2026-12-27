@@ -16,6 +16,7 @@ target_compile_definitions(open_meteo_corpus_replay_test PRIVATE
 )
 
 open_meteo_add_gtest(open_meteo_http_test http_test.cpp open_meteo)
+set_tests_properties(open_meteo_http_test PROPERTIES TIMEOUT 30)
 if(WIN32)
     target_link_libraries(open_meteo_http_test PRIVATE ws2_32)
     target_compile_definitions(open_meteo_http_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -30,4 +31,5 @@ if(OPEN_METEO_ENABLE_SANITIZERS OR OPEN_METEO_ENABLE_THREAD_SANITIZER OR OPEN_ME
 else()
     add_test(NAME open_meteo_parse_benchmark COMMAND open_meteo_parse_benchmark $<$<CONFIG:Debug>:--no-timing>)
 endif()
-set_tests_properties(open_meteo_parse_benchmark PROPERTIES TIMEOUT 30)
+# Keep other tests off the runner while measuring the release throughput limit.
+set_tests_properties(open_meteo_parse_benchmark PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
