@@ -32,7 +32,7 @@ struct HttpClientConfig {
 	std::string api_key{}; // NOLINT(readability-redundant-member-init)
 	std::chrono::seconds timeout{30};
 	bool verify_ssl{true};
-	/// Maximum decompressed body size; 0 disables the limit.
+	/// Total decompressed body bytes across all hops. Zero disables the limit.
 	std::size_t max_response_bytes{64 * 1024 * 1024};
 };
 

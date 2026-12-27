@@ -1,6 +1,7 @@
 #include "open_meteo/http_client.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <curl/curl.h>
 #include <limits>
 #include <memory>
@@ -60,6 +61,7 @@ std::shared_ptr<const CurlRuntime> runtime() {
 struct ResponseSink {
 	HttpResponse response{};
 	std::size_t limit;
+	std::size_t received{0};
 	bool overflowed{false};
 };
 
@@ -71,9 +73,12 @@ std::size_t write_callback(char* data, std::size_t size, std::size_t count,
 		return 0;
 	}
 	const std::size_t bytes = size * count;
-	if (sink.limit > 0 && bytes > sink.limit - sink.response.body.size()) {
-		sink.overflowed = true;
-		return 0;
+	if (sink.limit > 0) {
+		if (bytes > sink.limit - sink.received) {
+			sink.overflowed = true;
+			return 0;
+		}
+		sink.received += bytes;
 	}
 	try {
 		sink.response.body.append(data, bytes);
@@ -115,6 +120,56 @@ std::size_t header_callback(char* data, std::size_t size, std::size_t count,
 
 bool invalid_header(std::string_view value) {
 	return value.find_first_of(std::string_view{"\r\n\0", 3}) != std::string_view::npos;
+}
+
+// Automatic redirect handling hides intermediate bodies from the write callback.
+// Let curl resolve Location and share the byte limit and timeout over all hops.
+CURLcode perform_get(CURL* curl, std::chrono::seconds timeout, bool https, long& status) {
+	using Clock = std::chrono::steady_clock;
+	const Clock::time_point start = Clock::now();
+	const std::chrono::milliseconds budget =
+		std::min(timeout, std::chrono::seconds{std::numeric_limits<long>::max() / 1000});
+	for (int redirects = 0;; ++redirects) {
+		if (budget.count() > 0) {
+			const std::chrono::milliseconds left =
+				budget -
+				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
+			if (left.count() <= 0) {
+				return CURLE_OPERATION_TIMEDOUT;
+			}
+			const CURLcode timer =
+				curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
+			if (timer != CURLE_OK) {
+				return timer;
+			}
+		}
+		const CURLcode result = curl_easy_perform(curl);
+		if (result != CURLE_OK) {
+			return result;
+		}
+		const CURLcode info = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+		if (info != CURLE_OK ||
+			(status != 301 && status != 302 && status != 303 && status != 307 && status != 308)) {
+			return info;
+		}
+		char* next = nullptr;
+		const CURLcode location = curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &next);
+		if (location != CURLE_OK || !next) {
+			return location;
+		}
+		if (redirects == 10) {
+			return CURLE_TOO_MANY_REDIRECTS;
+		}
+		if (starts_with_scheme(next, "https://")) {
+			https = true;
+		} else if (https || !starts_with_scheme(next, "http://")) {
+			return CURLE_UNSUPPORTED_PROTOCOL;
+		}
+		const CURLcode follow = curl_easy_setopt(curl, CURLOPT_URL, next);
+		if (follow != CURLE_OK) {
+			return follow;
+		}
+	}
 }
 } // namespace
 
@@ -172,32 +227,25 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 	ResponseSink sink{{}, config.max_response_bytes};
 	CURL* curl = impl_->curl;
 	curl_easy_reset(curl);
-	const long timeout = static_cast<long>(
-		std::min(config.timeout.count(),
-				 static_cast<std::chrono::seconds::rep>(std::numeric_limits<long>::max())));
 	const long verify = config.verify_ssl ? 1L : 0L;
-	const char* redir_protocols = https ? "https" : "http,https";
 	const bool configured =
 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str()) == CURLE_OK &&
-		curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK &&
-		curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, redir_protocols) == CURLE_OK &&
+		curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, https ? "https" : "http,https") == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &write_callback) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &header_callback) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_HEADERDATA, &sink) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get()) == CURLE_OK &&
-		curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_USERAGENT, config.user_agent.c_str()) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "") == CURLE_OK &&
-		curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK &&
-		curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, verify) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, verify * 2L) == CURLE_OK;
 	if (!configured) {
 		return std::unexpected(Error::network("libcurl rejected a required option"));
 	}
-	const CURLcode result = curl_easy_perform(curl);
+	long status = 0;
+	const CURLcode result = perform_get(curl, config.timeout, https, status);
 	if (sink.overflowed) {
 		return std::unexpected(
 			Error::invalid_request("Response exceeded HttpClientConfig::max_response_bytes"));
@@ -205,12 +253,12 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 	if (result == CURLE_OPERATION_TIMEDOUT) {
 		return std::unexpected(Error::timeout(curl_easy_strerror(result)));
 	}
+	if (result == CURLE_UNSUPPORTED_PROTOCOL || result == CURLE_URL_MALFORMAT ||
+		result == CURLE_TOO_MANY_REDIRECTS) {
+		return std::unexpected(Error::invalid_request(curl_easy_strerror(result)));
+	}
 	if (result != CURLE_OK) {
 		return std::unexpected(Error::network(curl_easy_strerror(result)));
-	}
-	long status = 0;
-	if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK) {
-		return std::unexpected(Error::network("libcurl did not return HTTP status"));
 	}
 	sink.response.status_code = static_cast<std::int16_t>(status);
 	return std::move(sink.response);

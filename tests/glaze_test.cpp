@@ -139,7 +139,8 @@ TEST(GlazeDeserializerTest, NormalizesSingleObjectInBatchDeserializerAndRejectsN
 	Result<void> bad_elem = deserialize_weather_responses(R"([{"latitude":1.0}, 42])", batch);
 	EXPECT_FALSE(bad_elem.has_value());
 	// Strong guarantee: previous valid `batch` untouched on failure.
-	EXPECT_EQ(batch.size(), 1U);
+	ASSERT_EQ(batch.size(), 1U);
+	EXPECT_DOUBLE_EQ(batch.front().latitude, 12.5);
 }
 
 TEST(GlazeDeserializerTest, ParsesElevationArray) {
@@ -305,7 +306,8 @@ TEST(GlazeDeserializerTest, RejectsApiErrorEnvelopesWithoutMutatingOutputs) {
 	const Result<void> wb = deserialize_weather_responses(body, batch);
 	ASSERT_FALSE(wb.has_value());
 	EXPECT_EQ(wb.error().code, ErrorCode::InvalidRequest);
-	EXPECT_EQ(batch.size(), 1U);
+	ASSERT_EQ(batch.size(), 1U);
+	EXPECT_DOUBLE_EQ(batch.front().latitude, 52.52);
 
 	SeasonalResponse seasonal;
 	seasonal.latitude = 12.0;
@@ -350,7 +352,8 @@ TEST(GlazeDeserializerTest, RejectsApiErrorEnvelopesWithoutMutatingOutputs) {
 	GeocodingResponse hybrid_geo;
 	hybrid_geo.generationtime_ms = 2.5;
 	const Result<void> hg = deserialize_geocoding_response(
-		R"({"error":true,"reason":"quota","results":[{"id":1,"name":"X","latitude":0,"longitude":0}]})",
+		R"({"error":true,"reason":"quota","results":[
+			{"id":1,"name":"X","latitude":0,"longitude":0}]})",
 		hybrid_geo);
 	ASSERT_FALSE(hg.has_value());
 	EXPECT_EQ(hg.error().code, ErrorCode::InvalidRequest);

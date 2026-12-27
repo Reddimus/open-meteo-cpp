@@ -4,6 +4,7 @@
 #include "open_meteo/client.hpp"
 
 #include <cmath>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -46,19 +47,21 @@ Result<void> validate_coord_pair(double lat, double lon) {
 }
 
 Result<void> validate_coordinates(const CoordinateParams& coords, bool allow_multi) {
-	if (coords.latitudes.empty() && coords.longitudes.empty()) {
-		return validate_coord_pair(coords.latitude, coords.longitude);
-	}
-	if (coords.latitudes.size() != coords.longitudes.size()) {
+	// The query builder falls back to the scalar independently on each axis.
+	const std::span<const double> latitudes =
+		coords.latitudes.empty() ? std::span{&coords.latitude, 1U} : std::span{coords.latitudes};
+	const std::span<const double> longitudes =
+		coords.longitudes.empty() ? std::span{&coords.longitude, 1U} : std::span{coords.longitudes};
+	if (latitudes.size() != longitudes.size()) {
 		return std::unexpected(
 			Error::invalid_request("latitudes and longitudes must have the same number of items"));
 	}
-	if (!allow_multi && coords.latitudes.size() > 1) {
+	if (!allow_multi && latitudes.size() > 1) {
 		return std::unexpected(
 			Error::invalid_request("Multiple coordinates require the *_batch() method"));
 	}
-	for (std::size_t i = 0; i < coords.latitudes.size(); ++i) {
-		const Result<void> ok = validate_coord_pair(coords.latitudes[i], coords.longitudes[i]);
+	for (std::size_t i = 0; i < latitudes.size(); ++i) {
+		const Result<void> ok = validate_coord_pair(latitudes[i], longitudes[i]);
 		if (!ok) {
 			return ok;
 		}

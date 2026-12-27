@@ -314,6 +314,38 @@ TEST(HttpClient, DiscardsRedirectResponseBodyAcrossHops) {
 	EXPECT_EQ(server.request_count(), 2U);
 }
 
+TEST(HttpClient, RedirectsShareTheDecompressedBodyLimit) {
+	for (const std::size_t limit : {5U, 6U, 0U}) {
+		LoopbackServer server(std::vector<std::string>{
+			http_response(302, "ab", "Location: /v1/second\r\n"),
+			http_response(307, "cd", "Location: final\r\n"),
+			http_response(200, "ef"),
+		});
+		open_meteo::HttpClient client({.base_url = server.base_url(), .max_response_bytes = limit});
+		const open_meteo::Result<open_meteo::HttpResponse> result = client.get("/first");
+		if (limit == 5) {
+			ASSERT_FALSE(result);
+			EXPECT_EQ(result.error().code, open_meteo::ErrorCode::InvalidRequest);
+		} else {
+			ASSERT_TRUE(result);
+			EXPECT_EQ(result->body, "ef");
+		}
+		EXPECT_EQ(server.last().target, "/v1/final");
+	}
+}
+
+TEST(HttpClient, MalformedPortsAndBlockedRedirectsAreNotRetried) {
+	LoopbackServer server(http_response(302, "", "Location: ftp://127.0.0.1/x\r\n"));
+	open_meteo::HttpClient client({.base_url = server.base_url()});
+	for (const char* url : {"http://127.0.0.1:invalid/", "/redirect"}) {
+		const open_meteo::Result<open_meteo::HttpResponse> result =
+			open_meteo::with_retry([&] { return client.get(url); }, {});
+		ASSERT_FALSE(result);
+		EXPECT_EQ(result.error().code, open_meteo::ErrorCode::InvalidRequest);
+	}
+	EXPECT_EQ(server.request_count(), 1U);
+}
+
 TEST(HttpClient, RejectsControlCharsInUrlBeforeNetworkCall) {
 	LoopbackServer server(http_response(200, "{}"));
 	open_meteo::HttpClient client({.base_url = server.base_url(), .api_key = "good"});
@@ -411,6 +443,25 @@ TEST(OpenMeteoClientEndToEnd, BatchForecastDecodesMultiCoordinateJsonArray) {
 	EXPECT_DOUBLE_EQ((*res)[1].current->values.at("temperature_2m").front(), 3.5);
 	EXPECT_NE(server.last().target.find("/v1/forecast?latitude=40.71,52.52&longitude=-74,13.41"),
 			  std::string::npos);
+}
+
+TEST(OpenMeteoClientEndToEnd, SingleLocationCanUseAListOnEitherAxis) {
+	LoopbackServer server(http_response(200, R"({"latitude":40.71,"longitude":-74.0})"));
+	open_meteo::OpenMeteoClient::Config cfg;
+	cfg.base_url_override = server.origin_url();
+	open_meteo::OpenMeteoClient client(cfg);
+	for (const bool lat_list : {true, false}) {
+		open_meteo::ForecastParams params;
+		params.latitude = lat_list ? 99.0 : 40.71;
+		params.longitude = lat_list ? -74.0 : -200.0;
+		if (lat_list) {
+			params.latitudes = {40.71};
+		} else {
+			params.longitudes = {-74.0};
+		}
+		ASSERT_TRUE(client.get_forecast(params));
+		EXPECT_NE(server.last().target.find("latitude=40.71&longitude=-74"), std::string::npos);
+	}
 }
 
 TEST(OpenMeteoClientEndToEnd, RejectsInvalidParamsWithoutNetworkCallOrTokenBurn) {
