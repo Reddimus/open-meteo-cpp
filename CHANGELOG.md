@@ -12,7 +12,7 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Cleared buffered HTTP response bodies across redirect hops (`301`/`302`/`307`/`308`) in `HttpClient::get()` so redirect HTML payloads never corrupt redirected JSON responses.
 - Restricted `CURLOPT_REDIR_PROTOCOLS_STR` to `"https"` for `https://` requests to prevent HTTPS-to-HTTP downgrade redirects from exposing commercial `apikey` credentials in cleartext.
-- Validated URLs (rejecting CR/LF/NUL), headers, and API keys before `curl_easy_escape()` so malformed URLs fail immediately with `ErrorCode::InvalidRequest` instead of triggering retry loops.
+- Require an explicit `http://` or `https://` scheme and validate URLs, headers, and API keys before encoding so malformed requests fail with `ErrorCode::InvalidRequest` before retries.
 - Fixed `SeasonalParams` 6-hourly serialization to emit Open-Meteo's live `hourly=` wire parameter (adding `SeasonalParams::hourly` while preserving `six_hourly` as a compatibility alias) so 6-hourly seasonal requests are no longer silently ignored upstream.
 - Added client-side validation in `OpenMeteoClient` for coordinate finiteness and bounds (`[-90, 90]` / `[-180, 180]`), matching `latitudes`/`longitudes` lengths, finite `tilt`/`azimuth`, and single-vs-batch method usage prior to acquiring rate-limit tokens or opening HTTP connections.
 - Rejected Open-Meteo `{"error": true, "reason": "..."}` JSON error envelopes in response deserializers instead of silently returning empty zero-initialized structs.

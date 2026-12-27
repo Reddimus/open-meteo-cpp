@@ -321,6 +321,10 @@ TEST(HttpClient, RejectsControlCharsInUrlBeforeNetworkCall) {
 		client.get("/weather\r\nX-Injected: 1");
 	ASSERT_FALSE(crlf.has_value());
 	EXPECT_EQ(crlf.error().code, open_meteo::ErrorCode::InvalidRequest);
+	const open_meteo::Result<open_meteo::HttpResponse> malformed =
+		client.get("HTTPS:/127.0.0.1/weather");
+	ASSERT_FALSE(malformed);
+	EXPECT_EQ(malformed.error().code, open_meteo::ErrorCode::InvalidRequest);
 	EXPECT_EQ(server.request_count(), 0U);
 }
 

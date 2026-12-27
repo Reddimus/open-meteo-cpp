@@ -9,7 +9,7 @@ namespace open_meteo {
 namespace {
 
 bool is_absolute_url(std::string_view value) {
-	const std::size_t end = value.find("://");
+	const std::size_t end = value.find(':');
 	if (end == std::string_view::npos || end == 0) {
 		return false;
 	}
@@ -22,15 +22,14 @@ bool is_absolute_url(std::string_view value) {
 		   std::string_view::npos;
 }
 
-bool is_https_url(std::string_view value) {
-	constexpr std::string_view kScheme = "https://";
-	if (value.size() < kScheme.size()) {
+bool starts_with_scheme(std::string_view value, std::string_view scheme) {
+	if (value.size() < scheme.size()) {
 		return false;
 	}
-	for (std::size_t i = 0; i < kScheme.size(); ++i) {
+	for (std::size_t i = 0; i < scheme.size(); ++i) {
 		const char c = value[i];
 		const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
-		if (lower != kScheme[i]) {
+		if (lower != scheme[i]) {
 			return false;
 		}
 	}
@@ -96,6 +95,7 @@ std::size_t header_callback(char* data, std::size_t size, std::size_t count,
 		if (line.starts_with("HTTP/")) {
 			sink.response.headers.clear();
 			sink.response.body.clear();
+			return bytes;
 		}
 		const std::size_t colon = line.find(':');
 		if (colon != std::string_view::npos) {
@@ -146,8 +146,10 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 	const HttpClientConfig& config = impl_->config;
 	std::string url =
 		is_absolute_url(path) ? std::string(path) : config.base_url + std::string(path);
-	if (invalid_header(url) || invalid_header(config.user_agent) ||
-		invalid_header(config.api_key) || config.timeout < std::chrono::seconds::zero()) {
+	const bool https = starts_with_scheme(url, "https://");
+	if ((!https && !starts_with_scheme(url, "http://")) || invalid_header(url) ||
+		invalid_header(config.user_agent) || invalid_header(config.api_key) ||
+		config.timeout < std::chrono::seconds::zero()) {
 		return std::unexpected(Error::invalid_request("Invalid URL, header, or timeout"));
 	}
 	if (!config.api_key.empty()) {
@@ -174,7 +176,7 @@ Result<HttpResponse> HttpClient::get(std::string_view path) const {
 		std::min(config.timeout.count(),
 				 static_cast<std::chrono::seconds::rep>(std::numeric_limits<long>::max())));
 	const long verify = config.verify_ssl ? 1L : 0L;
-	const char* redir_protocols = is_https_url(url) ? "https" : "http,https";
+	const char* redir_protocols = https ? "https" : "http,https";
 	const bool configured =
 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str()) == CURLE_OK &&
 		curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK &&

@@ -207,7 +207,7 @@ Tests, examples, and LTO default to `OFF` when embedded as a subproject. Release
 include(FetchContent)
 FetchContent_Declare(open_meteo_cpp
     GIT_REPOSITORY https://github.com/Reddimus/open-meteo-cpp.git
-    GIT_TAG v0.5.1
+    GIT_TAG v0.5.0
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(open_meteo_cpp)
@@ -218,7 +218,7 @@ target_link_libraries(your_app PRIVATE open_meteo::open_meteo)
 ### Installed CMake Package
 
 ```cmake
-find_package(open_meteo 0.5.1 CONFIG REQUIRED)
+find_package(open_meteo 0.5.0 CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE open_meteo::open_meteo)
 ```
 
