@@ -32,8 +32,6 @@
 
 namespace {
 
-using namespace std::chrono_literals;
-
 #ifdef _WIN32
 using Socket = SOCKET;
 using AddressLength = int;
@@ -95,32 +93,34 @@ public:
 		: LoopbackServer(std::vector<std::string>{std::move(response)}) {}
 
 	explicit LoopbackServer(std::vector<std::string> responses) : responses_(std::move(responses)) {
+		if (responses_.empty()) {
+			throw std::invalid_argument("Loopback server requires a response");
+		}
 		initialize_sockets();
 		listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
 		sockaddr_in address{};
 		address.sin_family = AF_INET;
 		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		address.sin_port = 0;
+		AddressLength length = sizeof(address);
 		if (listener_ == kInvalidSocket ||
 			::bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
-			::listen(listener_, 8) != 0) {
-			return;
+			::listen(listener_, 8) != 0 ||
+			::getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+			if (listener_ != kInvalidSocket) {
+				close_socket(listener_);
+			}
+			throw std::runtime_error("Failed to start loopback HTTP server");
 		}
-		AddressLength length = sizeof(address);
-		::getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length);
 		port_ = ntohs(address.sin_port);
 		thread_ = std::thread([this] { serve(); });
 	}
 
 	~LoopbackServer() {
 		stopping_ = true;
-		if (listener_ != kInvalidSocket) {
-			::shutdown(listener_, kShutdownBoth);
-			close_socket(listener_);
-		}
-		if (thread_.joinable()) {
-			thread_.join();
-		}
+		::shutdown(listener_, kShutdownBoth);
+		close_socket(listener_);
+		thread_.join();
 	}
 
 	LoopbackServer(const LoopbackServer&) = delete;
@@ -209,14 +209,7 @@ private:
 			requests_.push_back(request);
 		}
 
-		const std::string& reply =
-			responses_.empty() ? std::string{} : responses_[std::min(index, responses_.size() - 1)];
-		if (reply.empty()) {
-			while (!stopping_) {
-				std::this_thread::sleep_for(10ms);
-			}
-			return;
-		}
+		const std::string& reply = responses_[std::min(index, responses_.size() - 1)];
 #ifdef SO_NOSIGPIPE
 		const int no_sigpipe = 1;
 		(void)::setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
@@ -259,6 +252,8 @@ TEST(HttpClient, PreservesBodyAndEmptyHeaders) {
 	const open_meteo::Result<open_meteo::HttpResponse> result = client.get("/weather");
 	ASSERT_TRUE(result);
 	EXPECT_EQ(result->body, "hello");
+	ASSERT_FALSE(result->headers.empty());
+	EXPECT_EQ(result->headers.back().first, "X-Empty");
 	EXPECT_EQ(result->headers.back().second, "");
 }
 
@@ -376,11 +371,12 @@ TEST(OpenMeteoClientEndToEnd, ResolvesMarineAndCustomerEndpointsWithoutDoublePre
 
 TEST(OpenMeteoClientEndToEnd, EveryRetryAcquiresRateLimitToken) {
 	// Two 503 responses followed by 200 OK => requires 3 total tokens.
-	LoopbackServer ok_server(std::vector<std::string>{
+	const std::vector<std::string> responses{
 		http_response(503, R"({"error":true,"reason":"busy"})"),
 		http_response(503, R"({"error":true,"reason":"busy"})"),
 		http_response(200, R"({"latitude":40.71,"longitude":-74.0})"),
-	});
+	};
+	LoopbackServer ok_server(responses);
 
 	open_meteo::OpenMeteoClient::Config pass_cfg;
 	pass_cfg.base_url_override = ok_server.origin_url();
@@ -389,8 +385,7 @@ TEST(OpenMeteoClientEndToEnd, EveryRetryAcquiresRateLimitToken) {
 						   .refill_interval = std::chrono::hours{1},
 						   .initial_tokens = 3,
 						   .max_wait = std::chrono::milliseconds::zero()};
-	pass_cfg.retry = {.initial_delay = std::chrono::milliseconds{1},
-					  .max_delay = std::chrono::milliseconds{2},
+	pass_cfg.retry = {.initial_delay = std::chrono::milliseconds::zero(),
 					  .jitter_factor = 0.0,
 					  .max_attempts = 3};
 
@@ -404,11 +399,7 @@ TEST(OpenMeteoClientEndToEnd, EveryRetryAcquiresRateLimitToken) {
 	EXPECT_NE(ok_server.last().target.find("apikey=key%2B1%2F2"), std::string::npos);
 
 	// Now give only 2 tokens with 0ms max_wait: 3rd attempt MUST fail with RateLimited!
-	LoopbackServer limit_server(std::vector<std::string>{
-		http_response(503, R"({"error":true,"reason":"busy"})"),
-		http_response(503, R"({"error":true,"reason":"busy"})"),
-		http_response(200, R"({"latitude":40.71,"longitude":-74.0})"),
-	});
+	LoopbackServer limit_server(responses);
 	open_meteo::OpenMeteoClient::Config fail_cfg = pass_cfg;
 	fail_cfg.base_url_override = limit_server.origin_url();
 	fail_cfg.rate_limit.initial_tokens = 2;
