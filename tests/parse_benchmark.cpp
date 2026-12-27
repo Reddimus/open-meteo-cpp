@@ -19,13 +19,40 @@
 #include "open_meteo/models/common.hpp"
 #include "open_meteo/models/forecast.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <string>
 #include <string_view>
 
 namespace {
+
+// Process CPU time excludes scheduling delays on busy runners.
+double process_time_ms() {
+#ifdef _WIN32
+	// The Microsoft CRT's clock() measures wall time.
+	FILETIME created{}, exited{}, kernel{}, user{};
+	if (!::GetProcessTimes(::GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+		return -1.0;
+	}
+	const auto ticks = [](FILETIME time) {
+		return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+	};
+	// FILETIME ticks are 100 nanoseconds each.
+	return static_cast<double>(ticks(kernel) + ticks(user)) / 10000.0;
+#else
+	const std::clock_t ticks = std::clock();
+	return ticks == static_cast<std::clock_t>(-1)
+			   ? -1.0
+			   : 1000.0 * static_cast<double>(ticks) / CLOCKS_PER_SEC;
+#endif
+}
 
 // 24-hour-step temperatures + precipitation + relative_humidity, plus a
 // string-typed weather_code series. Mimics a typical 7-day hourly forecast
@@ -91,7 +118,7 @@ std::string make_payload() {
 
 int main(int argc, char** argv) {
 	const std::string payload = make_payload();
-	// The Debug-only CTest argument can expand to an empty string in Release.
+	// CTest's generator expression can expand to an empty argument in Release.
 	const bool timed = argc < 2 || std::string_view(argv[1]) != "--no-timing";
 	const int iterations = timed ? 1000 : 1;
 
@@ -101,8 +128,7 @@ int main(int argc, char** argv) {
 		(void)open_meteo::deserialize_weather_response(payload, warm);
 	}
 
-	// Use process time where available to exclude time waiting for a busy runner.
-	const std::clock_t start = std::clock();
+	const double start = process_time_ms();
 	std::size_t glaze_checksum = 0;
 	for (int i = 0; i < iterations; ++i) {
 		open_meteo::WeatherResponse resp;
@@ -115,7 +141,7 @@ int main(int argc, char** argv) {
 			glaze_checksum += resp.hourly->time.size();
 		}
 	}
-	const std::clock_t finish = std::clock();
+	const double finish = process_time_ms();
 
 	if (glaze_checksum != static_cast<std::size_t>(168) * iterations) {
 		std::fprintf(stderr, "checksum mismatch: glaze=%zu (expected %d)\n", glaze_checksum,
@@ -127,12 +153,11 @@ int main(int argc, char** argv) {
 	if (!timed) {
 		return 0;
 	}
-	constexpr std::clock_t kClockError = static_cast<std::clock_t>(-1);
-	if (start == kClockError || finish == kClockError || finish <= start) {
+	if (start < 0.0 || finish < start) {
 		std::fprintf(stderr, "Could not measure parse time\n");
 		return 1;
 	}
-	const double glaze_ms = 1000.0 * static_cast<double>(finish - start) / CLOCKS_PER_SEC;
+	const double glaze_ms = finish - start;
 	const double us_per_op = glaze_ms * 1000.0 / iterations;
 	std::printf("  glaze: %8.3f ms total  (%8.3f us/op)\n", glaze_ms, us_per_op);
 
