@@ -171,6 +171,8 @@ For the Previous Runs API, `PreviousRunsParams` serializes `models` as `models=`
 
 ## Building & Options
 
+[Build and test from source on Windows 11 or Ubuntu under WSL 2](CONTRIBUTING.md#windows-11-and-ubuntu-on-wsl).
+
 ```bash
 make build           # Release build
 make debug           # Debug build (build-debug/)
